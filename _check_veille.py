@@ -526,15 +526,17 @@ with tempfile.TemporaryDirectory() as dossier:
     conn = v.open_db()
     try:
         base = datetime(2026, 10, 29, tzinfo=timezone.utc)
-        for i in range(3):
+        # Dix jours, et non trois : la tendance ignore desormais les trois premiers, qui ne
+        # mesurent que le remplissage de la base. Trois jours ne laissaient donc aucune serie.
+        for i in range(10):
             jour = (base - timedelta(days=i)).date().isoformat()
             art = v.Article(source="S", title=f"t{i}", link=f"https://e/{i}",
                             date=base, severity="🟠")
             v.store_stats(conn, {"S": [art]}, {f"CVE-2026-{i}": {"epss": 0.5, "cvss": 9.0}}, jour)
         stats = v.weekly_stats(conn, base.date().isoformat())
         assert stats is not None, "weekly_stats ne doit pas renvoyer None"
-        assert stats["active_days"] == 2, stats
-        assert "items" in v.trend_line(stats)
+        assert stats["jours_actifs"] == 7, stats
+        assert "items/day" in v.trend_line(stats), v.trend_line(stats)
     finally:
         conn.close()
         v.DB_FILE = ancienne_db

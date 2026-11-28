@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
+from urllib.parse import urlparse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -44,8 +45,11 @@ def tester_depot(depot: str) -> str | None:
 
 def tester(url: str) -> str:
     """Une phrase sur ce que l'adresse repond aujourd'hui."""
-    if "github.com/" in url:
-        morceaux = url.rstrip("/").split("github.com/")[-1].split("/")
+    # Le domaine se lit par urlparse, pas par sous-chaine : « github.com » peut apparaitre
+    # dans un chemin ou un parametre et designer un autre hote.
+    morceau = urlparse(url)
+    if morceau.netloc.lower() in ("github.com", "www.github.com"):
+        morceaux = [partie for partie in morceau.path.split("/") if partie]
         if len(morceaux) >= 2:
             etat = tester_depot(f"{morceaux[0]}/{morceaux[1]}")
             if etat:

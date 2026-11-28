@@ -185,7 +185,7 @@ def _noter_fraicheur(nom: str, entrees) -> None:
                 try:
                     recentes.append(datetime(*valeur[:6], tzinfo=timezone.utc))
                 except (TypeError, ValueError):
-                    pass
+                    pass  # entree de flux illisible : on ignore, le reste du flux reste valide
                 break
     if recentes:
         SOURCE_FRAICHEUR[nom] = max(recentes).date().isoformat()
@@ -1798,7 +1798,7 @@ def _write_json_atomic(path: str | Path, data) -> bool:
         try:
             tmp.unlink()
         except OSError:
-            pass
+            pass  # fichier temporaire deja absent ou verrouille : c est un dechet
         return False
 
 
@@ -2465,7 +2465,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
                 if len(candidats) < 8:
                     candidats.append(urljoin(base, m.group(1)))
         except (AttributeError, ValueError):
-            pass
+            pass  # URL non analysable dans la page : le candidat est simplement omis
 
     candidats += [base + chemin for chemin in FEED_GUESS_PATHS]
 
@@ -2737,7 +2737,7 @@ def check_feeds(session: requests.Session | None = None) -> int:
                     try:
                         latest = datetime(*t[:6], tzinfo=timezone.utc).strftime("%Y-%m-%d")
                     except (TypeError, ValueError):
-                        pass
+                        pass  # date de publication illisible : la fraicheur n est pas calculee
                     break
             ok += 1
             print(f"OK   {source['name']:<32} {len(feed.entries):3d} entries  latest={latest or '?'}")

@@ -5063,6 +5063,12 @@ def poster_alertes(texte: str) -> int:
     for cible in cibles:
         genre = str(cible.get("type") or "").lower()
         try:
+            # Un webhook vient du fichier local, mais un schema exotique (file:, ftp:)
+            # produirait une erreur obscure a l'envoi : on refuse ce qui ne parle pas HTTP.
+            if genre in ("slack", "discord") and cible.get("url"):
+                if not str(cible["url"]).lower().startswith(("http://", "https://")):
+                    log.warning("Canal %s : adresse non HTTP, ignore", genre)
+                    continue
             if genre == "slack" and cible.get("url"):
                 reponse = requests.post(cible["url"], json={"text": texte}, timeout=15)
             elif genre == "discord" and cible.get("url"):

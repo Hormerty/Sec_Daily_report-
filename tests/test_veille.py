@@ -758,6 +758,9 @@ def test_poster_alertes_parle_a_chaque_canal(monkeypatch):
     class Reponse:
         status_code = 200
 
+        def raise_for_status(self):
+            return None
+
     def faux_post(url, json=None, timeout=None):
         envois.append((url, json))
         return Reponse()

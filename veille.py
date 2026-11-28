@@ -5064,16 +5064,24 @@ def poster_alertes(texte: str) -> int:
         genre = str(cible.get("type") or "").lower()
         try:
             if genre == "slack" and cible.get("url"):
-                requests.post(cible["url"], json={"text": texte}, timeout=15)
+                reponse = requests.post(cible["url"], json={"text": texte}, timeout=15)
             elif genre == "discord" and cible.get("url"):
-                requests.post(cible["url"], json={"content": texte[:1900]}, timeout=15)
+                reponse = requests.post(cible["url"], json={"content": texte[:1900]}, timeout=15)
             elif genre == "telegram" and cible.get("token") and cible.get("chat"):
-                requests.post(
+                reponse = requests.post(
                     f"https://api.telegram.org/bot{cible['token']}/sendMessage",
                     json={"chat_id": str(cible["chat"]), "text": texte[:4000]},
                     timeout=15)
             else:
                 log.warning("Canal %s incomplet : ignore", genre or "?")
+                continue
+            # Un 404, un 500 ou un webhook revoque produisait la meme ligne qu'un succes :
+            # « Alerte publiee » alors que rien n'etait parti. Pour un canal d'alerte, c'est
+            # le pire des messages.
+            try:
+                reponse.raise_for_status()
+            except requests.HTTPError:
+                log.warning("Alerte %s refusee : HTTP %s", genre, reponse.status_code)
                 continue
             publies += 1
             log.info("Alerte publiee sur %s", genre)

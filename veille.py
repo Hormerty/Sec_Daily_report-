@@ -2207,8 +2207,15 @@ def weekly_stats(conn: sqlite3.Connection | None, today: str) -> dict | None:
         top = conn.execute(
             "SELECT source, COUNT(*) AS n FROM articles WHERE vu_le >= ? AND vu_le < ? "
             "GROUP BY source ORDER BY n DESC, source LIMIT 3", (d7, today)).fetchall()
+        # Le volume et la valeur sont deux choses : Sploitus et BSI remplissent le rapport,
+        # Zero Day Initiative, GitHub Advisory et le KEV fournissent l'essentiel des rouges.
+        # Sans cette seconde requete, la ligne mettait en avant les sources les plus bavardes.
+        cruciales = conn.execute(
+            "SELECT source, COUNT(*) AS n FROM articles WHERE vu_le >= ? AND vu_le < ? "
+            "AND score >= ? GROUP BY source ORDER BY n DESC, source LIMIT 3",
+            (d7, today, CRITICAL_THRESHOLD)).fetchall()
         return {"current": window(d7, today), "previous": window(d14, d7), "top": top,
-                "active_days": days}
+                "cruciales": cruciales, "active_days": days}
     except (sqlite3.Error, ValueError) as exc:
         log.warning("Statistics unavailable: %s", exc)
         return None
@@ -2220,10 +2227,27 @@ def trend_line(stats: dict) -> str:
     if previous["articles"] > 0:
         delta = (current["articles"] - previous["articles"]) / previous["articles"] * 100
         evolution = f" ({delta:+.0f} % vs previous week)"
-    top = ", ".join(f"{s} ({n})" for s, n in stats["top"])
     return (f"{current['articles']} items{evolution} · 🔴 {current['critical']} · "
-            f"🟠 {current['important']} · {current['cves']} new CVE · "
-            f"most active sources: {top}")
+            f"🟠 {current['important']} · {current['cves']} new CVE")
+
+
+def sources_line(stats: dict) -> str:
+    """Qui fournit les alertes, et qui remplit le reste : deux lignes, pas une.
+
+    Une seule ligne « most active sources » designait Sploitus, BSI et The Register, c'est-a-dire
+    les plus bavards, en laissant croire que c'etaient les plus utiles. Zero Day Initiative,
+    GitHub Advisory et CISA KEV, qui portent la moitie des rouges, n'y apparaissaient jamais.
+    """
+    from html import escape as _echapper
+
+    cruciales = ", ".join(f"{_echapper(s)} ({n})" for s, n in stats.get("cruciales") or [])
+    prolifiques = ", ".join(f"{_echapper(s)} ({n})" for s, n in stats.get("top") or [])
+    morceaux = []
+    if cruciales:
+        morceaux.append(f"Most critical sources: {cruciales}")
+    if prolifiques:
+        morceaux.append(f"Most prolific: {prolifiques}")
+    return " · ".join(morceaux)
 
 
 # --- Collecte ----------------------------------------------------------------
@@ -4223,6 +4247,7 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
         parts.append(
             '<h2 style="color:#222;border-bottom:1px solid #ccc;margin-top:28px">📈 Trend</h2>'
             f'<p style="font-size:13px">Previous 7 days: {e(trend_line(stats))}</p>'
+        f'<p style="font-size:12px;color:#666">{e(sources_line(stats))}</p>'
         )
     parts.append(
         '<div style="margin-top:26px;padding:12px;background:#f8f9fa;'
@@ -4352,7 +4377,8 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
         lines.append(f"\n##### EXPLOITED BY VENDOR ({VENDORS_DAYS} D, KEV — NOT ATTACK COUNTS) #####")
         lines.append(" · ".join(_vendor_line(f) for f in vendors))
     if stats:
-        lines.append("\n##### TREND (previous 7 days) #####\n" + trend_line(stats))
+        lines.append("\n##### TREND (previous 7 days) #####\n" + trend_line(stats)
+                     + "\n" + sources_line(stats))
     lines.append("\n" + "-" * 58)
     lines.append("Generated automatically by Nours_sec_bot")
     return "\n".join(lines)

@@ -946,3 +946,36 @@ def test_les_promotions_ne_sont_pas_de_la_veille():
     assert not veille.is_relevant("Black Friday VPN : NordVPN a -78 %")
     assert not veille.is_relevant("Cet aspirateur robot est a -71 %")
     assert veille.is_relevant("Critical vulnerability in Apache HTTP Server")
+
+
+def test_la_tendance_ne_confond_pas_volume_et_valeur():
+    """La ligne citait Sploitus et BSI, les plus bavards, en laissant croire qu'ils étaient utiles."""
+    import veille
+
+    stats = {
+        "current": {"articles": 1250, "critical": 122, "important": 428, "cves": 319},
+        "previous": {"articles": 1543},
+        "top": [("Sploitus", 141), ("BSI CERT-Bund", 116), ("The Register", 87)],
+        "cruciales": [("Zero Day Initiative", 28), ("GitHub Advisory", 16), ("CISA KEV", 14)],
+    }
+
+    tendance = veille.trend_line(stats)
+    sources = veille.sources_line(stats)
+
+    assert "Sploitus" not in tendance          # le volume a quitté la ligne de tendance
+    assert "319 new CVE" in tendance
+    assert sources.startswith("Most critical sources: Zero Day Initiative (28)")
+    assert "Most prolific: Sploitus (141)" in sources
+
+
+def test_les_sources_prolifiques_restent_seules_si_aucun_critique():
+    import veille
+
+    stats = {
+        "current": {"articles": 10, "critical": 0, "important": 0, "cves": 0},
+        "previous": {"articles": 10},
+        "top": [("The Register", 5)],
+        "cruciales": [],
+    }
+
+    assert veille.sources_line(stats) == "Most prolific: The Register (5)"

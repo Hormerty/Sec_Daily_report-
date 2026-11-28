@@ -2653,7 +2653,6 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
             if langue in ("ja", "zh", "ko", "ru", "el", "ar", "he"):
                 LANGUES_ECARTEES[source["name"]] = LANGUES_ECARTEES.get(source["name"], 0) + 1
                 continue
-        text = _entry_text(entry)
         # Le titre decide de l'admission ; le resume informe le score. Juger sur le resume
         # laissait passer un article sur macOS parce qu'il contenait le mot « securite ».
         if filtered and not source.get("require_any") and not is_relevant(title):

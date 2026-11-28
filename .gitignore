@@ -14,3 +14,6 @@ __pycache__/
 .env
 .env.*
 *.bundle
+
+# Scripts de session (analyse, publication, accès au jeton) : locaux, jamais dans main.
+.tmp/

@@ -948,13 +948,92 @@ def test_les_promotions_ne_sont_pas_de_la_veille():
     assert veille.is_relevant("Critical vulnerability in Apache HTTP Server")
 
 
+"""Tests de la tendance honnete : mediane, amorcage, seuil de comparaison."""
+import sqlite3
+from datetime import date, timedelta
+
+import pytest
+
+
+def _base(jours: list[int], rouges: list[int] | None = None) -> sqlite3.Connection:
+    """Une base minimale : une ligne par article, avec la date de vue et la criticite."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE articles (source TEXT, vu_le TEXT, criticite TEXT, score INTEGER)")
+    conn.execute("CREATE TABLE cves (vue_le TEXT)")
+    aujourd_hui = date.today()
+    for indice, nombre in enumerate(jours):
+        jour = (aujourd_hui - timedelta(days=len(jours) - 1 - indice)).isoformat()
+        for _ in range(nombre):
+            conn.execute("INSERT INTO articles VALUES (?,?,?,?)", ("Source", jour, "🟠", 5))
+        for _ in range((rouges or [0] * len(jours))[indice]):
+            conn.execute("INSERT INTO articles VALUES (?,?,?,?)", ("Source", jour, "🔴", 12))
+    conn.commit()
+    return conn
+
+
+def test_l_amorcage_est_ignore():
+    """Les trois premiers jours comptent chaque article comme nouveau : ils ne mesurent rien."""
+    import veille
+
+    # Trois jours enormes (amorcage), puis dix jours calmes.
+    jours = [400, 400, 400] + [100] * 10
+    stats = veille.weekly_stats(_base(jours), date.today().isoformat())
+
+    assert stats["mediane_recente"] == pytest.approx(100, abs=1)
+
+
+def test_la_mediane_ne_se_laisse_pas_deplacer_par_un_pic():
+    import veille
+
+    jours = [100, 100, 100, 100, 100, 100, 1000]
+    stats = veille.weekly_stats(_base(jours), date.today().isoformat())
+
+    assert stats["mediane_recente"] == pytest.approx(100, abs=1)
+
+
+def test_pas_de_comparaison_avant_seize_jours_utiles():
+    """Six jours d'historique ne sont pas une tendance : on affiche l'age, pas un pourcentage."""
+    import veille
+
+    stats = veille.weekly_stats(_base([100] * 9), date.today().isoformat())
+
+    assert stats["comparable"] is False
+    ligne = veille.trend_line(stats)
+    assert "no comparison yet" in ligne
+    assert "%" not in ligne
+
+
+def test_comparaison_a_partir_de_vingt_quatre_jours_utiles():
+    import veille
+
+    stats = veille.weekly_stats(_base([100] * 27), date.today().isoformat())
+
+    assert stats["comparable"] is True
+    ligne = veille.trend_line(stats)
+    assert "vs previous 3 weeks" in ligne
+    assert "items/day (median)" in ligne
+
+
+def test_la_part_de_rouges_est_affichee_quand_la_comparaison_existe():
+    import veille
+
+    jours = [100] * 27
+    rouges = [0] * 20 + [50] * 7          # la derniere semaine est bien plus rouge
+    stats = veille.weekly_stats(_base(jours, rouges), date.today().isoformat())
+
+    ligne = veille.trend_line(stats)
+    assert "of items" in ligne
+    assert "points" in ligne
+
+
 def test_la_tendance_ne_confond_pas_volume_et_valeur():
     """La ligne citait Sploitus et BSI, les plus bavards, en laissant croire qu'ils étaient utiles."""
     import veille
 
     stats = {
         "current": {"articles": 1250, "critical": 122, "important": 428, "cves": 319},
-        "previous": {"articles": 1543},
+        "jours_actifs": 6, "age_jours": 6, "mediane_recente": 200.0, "part_rouges": 0.09,
+        "comparable": False,
         "top": [("Sploitus", 141), ("BSI CERT-Bund", 116), ("The Register", 87)],
         "cruciales": [("Zero Day Initiative", 28), ("GitHub Advisory", 16), ("CISA KEV", 14)],
     }
@@ -962,8 +1041,9 @@ def test_la_tendance_ne_confond_pas_volume_et_valeur():
     tendance = veille.trend_line(stats)
     sources = veille.sources_line(stats)
 
-    assert "Sploitus" not in tendance          # le volume a quitté la ligne de tendance
+    assert "Sploitus" not in tendance          # le volume a quitte la ligne de tendance
     assert "319 new CVE" in tendance
+    assert "no comparison yet" in tendance
     assert sources.startswith("Most critical sources: Zero Day Initiative (28)")
     assert "Most prolific: Sploitus (141)" in sources
 
@@ -973,7 +1053,8 @@ def test_les_sources_prolifiques_restent_seules_si_aucun_critique():
 
     stats = {
         "current": {"articles": 10, "critical": 0, "important": 0, "cves": 0},
-        "previous": {"articles": 10},
+        "jours_actifs": 4, "age_jours": 4, "mediane_recente": 3.0, "part_rouges": 0.0,
+        "comparable": False,
         "top": [("The Register", 5)],
         "cruciales": [],
     }

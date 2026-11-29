@@ -1481,6 +1481,10 @@ RSS_SOURCES = [
     # /avis/feed/, et les alertes séparées sont mortes (/alert/feed/ vide, /alerte/feed/ figé en
     # 2024). Déclarer les deux doublait la requête pour un contenu identique.
     {"name": "CERT-FR", "url": "https://cert.cyber.gouv.fr/feed/", "category": ALERTS, "country": "FR", "translate": "fr"},
+    # CERT Santé : CERT sectoriel français de la santé. Flux d'avis et non de sensibilisation —
+    # chaque entrée porte un produit, un CVE et un correctif — et il comble l'angle « secteur
+    # santé » noté plus bas comme absent. Titres « Produit - CVE », donc sans table de traduction.
+    {"name": "CERT Santé (FR)", "url": "https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml", "category": ALERTS, "country": "FR", "max": 10},
     {"name": "CERT-EU", "url": "https://cert.europa.eu/publications/security-advisories-rss", "category": ALERTS, "country": "EU"},
     {"name": "CISA Advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml", "category": ALERTS},
     {"name": "NCSC UK", "url": "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml", "category": ALERTS, "country": "GB"},

@@ -55,6 +55,7 @@ next person does not have to rediscover that a lookup table is not a feed.
 | EU | CERT-EU | `https://cert.europa.eu/publications/security-advisories-rss` | English |
 | FI | NCSC-FI | `https://www.kyberturvallisuuskeskus.fi/feed/rss/en` | English |
 | FR | CERT-FR | `https://cert.cyber.gouv.fr/feed/` | French |
+| FR | CERT Santé (health sector) | `https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml` | Product and CVE, language-neutral |
 | GB | NCSC UK | `https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml` | English |
 | HR | CERT.hr | `https://www.cert.hr/feed/` | Croatian |
 | HU | NKI | `https://nki.gov.hu/feed/riasztasok/` | Hungarian |
@@ -68,6 +69,12 @@ next person does not have to rediscover that a lookup table is not a feed.
 | SE | CERT-SE | `https://www.cert.se/feed` | Swedish |
 | SI | SI-CERT | `https://www.cert.si/feed/` | Slovenian |
 | SK | SK-CERT | `https://www.sk-cert.sk/index.html%3Ffeed=rss` | Slovak |
+CERT Santé is the one sectoral CERT in the list, next to the national ones: it publishes the
+French health sector's advisories. It passes the same rule — every entry carries a product, a
+CVE and a fix — and it fills the health angle the engine's own source comments list as missing.
+Its headings are `Product - CVE`, so no translation table applies. Added on 29 November 2026:
+105 entries in the feed, 30 in the last thirty days, all with a CVE.
+
 Non-English titles are translated by the phrase tables in `_TRADUCTIONS`, applied per source
 through the `translate` key. Those tables were written from real titles pulled from each feed,
 never from guessed vocabulary, because a wrong substitution would corrupt a product name.

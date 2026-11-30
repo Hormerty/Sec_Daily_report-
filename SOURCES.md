@@ -55,6 +55,7 @@ next person does not have to rediscover that a lookup table is not a feed.
 | EU | CERT-EU | `https://cert.europa.eu/publications/security-advisories-rss` | English |
 | FI | NCSC-FI | `https://www.kyberturvallisuuskeskus.fi/feed/rss/en` | English |
 | FR | CERT-FR | `https://cert.cyber.gouv.fr/feed/` | French |
+| FR | CERT-FR SCADA (ICS) | `https://cert.cyber.gouv.fr/feed/scada/` | French, translated |
 | FR | CERT Santé (health sector) | `https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml` | Product and CVE, language-neutral |
 | GB | NCSC UK | `https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml` | English |
 | HR | CERT.hr | `https://www.cert.hr/feed/` | Croatian |
@@ -104,6 +105,12 @@ CERT-FR publishes one combined feed (`/feed/`) whose content is identical to the
 feed (`/avis/feed/`). Only the combined one is declared: keeping both fetched the same forty
 items twice per run. Of the two separate alert feeds, `/alert/feed/` returns zero entries and
 `/alerte/feed/` has not been updated since 2024.
+
+The ICS feed (`/feed/scada/`) is declared separately. Only one advisory in ten overlaps the
+combined feed over sixty days, and it carries vendors CISA ICS does not always cover (Moxa,
+Belden, macmon) as well as the Siemens and Schneider advisories the American feed already
+publishes. Its titles follow the same French formula as the combined feed, so it uses the same
+translation table.
 
 ## Vendors and distributions
 

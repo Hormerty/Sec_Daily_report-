@@ -356,7 +356,7 @@ kev_article.title = "CVE-2024-1234 : test KEV"
 with mock.patch.multiple(
     v,
     validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
-    create_session=lambda: object(),
+    create_session=object,
     open_db=lambda: None,
     collect_cisa_kev=lambda session, seen: ([kev_article], None),
     collect_github_advisories=lambda session, since: ([], None),
@@ -388,7 +388,7 @@ print("Nominal pipeline (simulated): OK")
 with mock.patch.multiple(
     v,
     validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
-    create_session=lambda: object(),
+    create_session=object,
     open_db=lambda: None,
     collect_cisa_kev=lambda session, seen: ([], "CISA KEV : boom"),
     collect_github_advisories=lambda session, since: ([], "GitHub Advisory : boom"),
@@ -560,7 +560,7 @@ with tempfile.TemporaryDirectory() as dossier:
             v,
             validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
             load_seen_links=lambda: [],
-            create_session=lambda: object(),
+            create_session=object,
             send_email=lambda *a, **k: envois.append(1),
             collect_cisa_kev=lambda *a, **k: ([], None),
             collect_github_advisories=lambda *a, **k: ([], None),
@@ -1255,7 +1255,7 @@ with tempfile.TemporaryDirectory() as dossier:
         with mock.patch.multiple(
             v,
             validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
-            create_session=lambda: object(),
+            create_session=object,
             collect_cisa_kev=lambda session, seen: ([nouveau], None),
             collect_github_advisories=lambda session, since: ([], None),
             collect_ransomware_victims=lambda *a, **k: ([], None),

@@ -6,6 +6,7 @@ be called directly by a small runner, so no fixture is required.
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -820,7 +821,6 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
 
 def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
     """Un blog peut se taire deux mois sans etre en panne ; un avis, non."""
-    import sqlite3
     from datetime import datetime, timedelta
 
     base = sqlite3.connect(tmp_path / "articles.db")
@@ -853,7 +853,6 @@ def test_la_fraicheur_vient_du_flux_pas_de_nos_envois():
 
 def test_le_bandeau_silencieux_lit_la_fraicheur_des_flux(tmp_path):
     """La table `sources` porte la date du dernier article publie : c'est elle qui compte."""
-    import sqlite3
     from datetime import datetime
 
     base = sqlite3.connect(tmp_path / "articles.db")
@@ -952,7 +951,6 @@ def test_les_promotions_ne_sont_pas_de_la_veille():
 
 
 """Tests de la tendance honnete : mediane, amorcage, seuil de comparaison."""
-import sqlite3
 from datetime import date, timedelta
 
 import pytest

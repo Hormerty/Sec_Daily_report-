@@ -1061,3 +1061,24 @@ def test_les_sources_prolifiques_restent_seules_si_aucun_critique():
     }
 
     assert veille.sources_line(stats) == "Most prolific: The Register (5)"
+
+
+def test_la_ligne_des_sources_n_est_echappee_qu_une_fois():
+    """C8 : sources_line s'échappait elle-même, puis le rendu l'échappait une seconde fois."""
+    stats = {
+        "current": {"articles": 10, "critical": 0, "important": 0, "cves": 0},
+        "jours_actifs": 2, "age_jours": 2, "mediane_recente": 5.0, "part_rouges": 0.0,
+        "comparable": False,
+        "top": [("A & B <blog>", 3)],
+        "cruciales": [("CERT & co", 2)],
+    }
+
+    html = veille.render_html({}, [], stats=stats)
+
+    assert "Most critical sources: CERT &amp; co (2)" in html
+    assert "Most prolific: A &amp; B &lt;blog&gt; (3)" in html
+    assert "&amp;amp;" not in html
+    assert "<blog>" not in html
+    # En texte brut, le nom n'a aucune raison d'être échappé.
+    assert veille.sources_line(stats) == (
+        "Most critical sources: CERT & co (2) · Most prolific: A & B <blog> (3)")

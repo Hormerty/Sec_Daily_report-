@@ -2311,11 +2311,13 @@ def sources_line(stats: dict) -> str:
     Une seule ligne « most active sources » designait Sploitus, BSI et The Register, c'est-a-dire
     les plus bavards, en laissant croire que c'etaient les plus utiles. Zero Day Initiative,
     GitHub Advisory et CISA KEV, qui portent la moitie des rouges, n'y apparaissaient jamais.
-    """
-    from html import escape as _echapper
 
-    cruciales = ", ".join(f"{_echapper(s)} ({n})" for s, n in stats.get("cruciales") or [])
-    prolifiques = ", ".join(f"{_echapper(s)} ({n})" for s, n in stats.get("top") or [])
+    Le texte rendu n'est pas echappe : le rapport HTML l'echappe une fois a l'insertion, la
+    sortie texte le garde tel quel. L'echapper ici le faisait echapper deux fois dans le
+    rapport, et affichait « &amp; » a la place de « & » dans la sortie texte.
+    """
+    cruciales = ", ".join(f"{s} ({n})" for s, n in stats.get("cruciales") or [])
+    prolifiques = ", ".join(f"{s} ({n})" for s, n in stats.get("top") or [])
     morceaux = []
     if cruciales:
         morceaux.append(f"Most critical sources: {cruciales}")
@@ -4081,9 +4083,9 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
     shown = sum(len(v) for v in displayed.values())
     parts = [
         '<html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>Cyber security watch</title></head>'
-        '<body style="font-family:Arial,sans-serif;color:#333;line-height:1.5;max-width:900px;margin:auto">',
+        + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        + '<title>Cyber security watch</title></head>'
+        + '<body style="font-family:Arial,sans-serif;color:#333;line-height:1.5;max-width:900px;margin:auto">',
         '<h1 style="color:#d9534f;border-bottom:2px solid #d9534f">🛡️ Cyber security &amp; OSINT watch</h1>',
         '<div style="background:#f8f9fa;padding:10px;border-radius:5px;border:1px solid #ddd">'
         f"<b>📊 Dashboard</b><br>{c['total']} item(s) · {WINDOW_HOURS} h window · "

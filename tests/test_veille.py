@@ -254,8 +254,13 @@ def test_les_cert_traduits_ne_sont_pas_oublies():
 
 
 def test_cert_fr_n_est_declare_qu_une_fois():
-    """Le flux combiné contient déjà les avis : deux entrées doublaient la requête."""
-    flux = [source for source in veille.RSS_SOURCES if source["name"].startswith("CERT-FR")]
+    """Le flux combiné contient déjà les avis : deux entrées doublaient la requête.
+
+    Le flux SCADA est un autre contenu (un avis sur dix recoupe le combiné), donc il est
+    déclaré à part et ne compte pas ici.
+    """
+    flux = [source for source in veille.RSS_SOURCES
+            if source["name"].startswith("CERT-FR") and source["name"] != "CERT-FR SCADA"]
 
     assert len(flux) == 1, f"CERT-FR déclaré {len(flux)} fois"
     assert flux[0]["url"].endswith("/feed/")
@@ -705,6 +710,20 @@ def test_l_alerte_ne_parcourt_pas_les_blogs():
 def test_chaque_source_d_alerte_porte_un_pays_ou_est_declaree():
     for source in veille.ALERT_SOURCES:
         assert source.get("country") or source["name"] in veille.ALERT_EXTRA
+
+
+def test_les_sources_ajoutees_le_30_novembre_sont_declarees():
+    """VulnCheck, Ivanti et CERT-FR SCADA : trois trous trouvés en comparant les corpus."""
+    noms = {source["name"] for source in veille.RSS_SOURCES}
+
+    assert {"VulnCheck", "Ivanti Advisories", "CERT-FR SCADA"} <= noms
+    scada = next(source for source in veille.RSS_SOURCES if source["name"] == "CERT-FR SCADA")
+    assert scada["category"] == veille.ALERTS and scada.get("translate") == "fr"
+    # Les avis SCADA suivent la formule française, pas de la prose : la table doit les rendre.
+    assert veille.translate_title(
+        "Multiples vulnérabilités dans Moxa AIG-302 Series (16 octobre 2026)",
+        "fr") == "Multiple vulnerabilities in Moxa AIG-302 Series (16 October 2026)"
+
 
 def test_l_alerte_garde_les_psirt_des_produits_suivis(monkeypatch):
     """Une liste limitée aux CERT perdait Cisco PSIRT et MSRC : la stack les fait rentrer."""

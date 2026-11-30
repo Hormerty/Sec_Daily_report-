@@ -1485,6 +1485,10 @@ RSS_SOURCES = [
     # chaque entrée porte un produit, un CVE et un correctif — et il comble l'angle « secteur
     # santé » noté plus bas comme absent. Titres « Produit - CVE », donc sans table de traduction.
     {"name": "CERT Santé (FR)", "url": "https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml", "category": ALERTS, "country": "FR", "max": 10},
+    # CERT-FR SCADA : avis ICS du CERT-FR. Flux distinct de /feed/ (un seul lien commun sur
+    # dix en soixante jours), il apporte les éditeurs que CISA ICS ne couvre pas toujours
+    # (Moxa, Belden, macmon) et suit la même formule française, donc la même table.
+    {"name": "CERT-FR SCADA", "url": "https://cert.cyber.gouv.fr/feed/scada/", "category": ALERTS, "country": "FR", "translate": "fr"},
     {"name": "CERT-EU", "url": "https://cert.europa.eu/publications/security-advisories-rss", "category": ALERTS, "country": "EU"},
     {"name": "CISA Advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml", "category": ALERTS},
     {"name": "NCSC UK", "url": "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml", "category": ALERTS, "country": "GB"},
@@ -1528,6 +1532,10 @@ RSS_SOURCES = [
     {"name": "Microsoft MSRC", "url": "https://api.msrc.microsoft.com/update-guide/rss", "category": ALERTS, "max": 10},
     {"name": "Palo Alto Advisories", "url": "https://security.paloaltonetworks.com/rss.xml", "category": ALERTS},
     {"name": "Cisco PSIRT", "url": "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", "category": ALERTS},
+    # Ivanti : un bulletin mensuel qui recense les correctifs par produit, sans CVE dans le
+    # résumé du flux. Le titre est générique, le détail est dans la page liée. Il n'entre dans
+    # le mode alerte que si « Ivanti » est dans le périmètre de l'utilisateur (nom de source).
+    {"name": "Ivanti Advisories", "url": "https://www.ivanti.com/blog/topics/security-advisory/rss", "category": ALERTS},
     # Ubuntu publie des avis numerotes USN, en anglais, avec la version corrigee.
     {"name": "Ubuntu (USN)", "url": "https://ubuntu.com/security/notices/rss.xml", "category": ALERTS},
     {"name": "oss-security", "url": "https://seclists.org/rss/oss-sec.rss", "category": ALERTS, "filter": True},
@@ -1584,6 +1592,10 @@ RSS_SOURCES = [
     {"name": "Infosecurity Magazine", "url": "https://www.infosecurity-magazine.com/rss/news/", "category": NEWS},
     # Threat intelligence / recherche
     {"name": "Google Project Zero", "url": "https://projectzero.google/feed.xml", "category": INTEL},
+    # VulnCheck : recherche offensive (exploitation, chasse aux IOC, analyse produit). Le flux
+    # porte aussi des billets corporate ; ils restent rares, et `filter` ne les écarterait pas
+    # (le nom de l'éditeur contient « vuln »).
+    {"name": "VulnCheck", "url": "https://www.vulncheck.com/feed/blog/atom.xml", "category": INTEL},
     {"name": "Google Security Blog", "url": "https://blog.google/innovation-and-ai/technology/safety-security/rss/", "category": INTEL},
     {"name": "VirusTotal Blog", "url": "https://blog.virustotal.com/feeds/posts/default", "category": INTEL},
     # SANS ISC : journaux d'incidents tenus par des praticiens, souvent la première source d'un IOC.
@@ -1698,7 +1710,7 @@ SOURCE_LINKS[SOURCE_GITHUB] = "https://github.com/advisories"
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
 SOURCE_WEIGHTS = {
-    "CERT-FR avis": 3, "CERT-FR": 3, "CERT-EU": 3, "CISA Advisories": 3,
+    "CERT-FR avis": 3, "CERT-FR": 3, "CERT-FR SCADA": 3, "CERT-EU": 3, "CISA Advisories": 3,
     "NCSC UK": 3, "JPCERT/CC": 3, "CCB Belgique": 3,
     "CERT/CC": 3,
     "CSIRT Italia": 3, "CIRCL (Luxembourg)": 3, "CERT.at": 3,
@@ -1707,7 +1719,7 @@ SOURCE_WEIGHTS = {
     "BSI CERT-Bund": 3, "CERT-SE": 3, "CERT.hr": 3, "SI-CERT": 3, "Full Disclosure": 2,
     "Safeonweb (Belgique)": 2, "SANS ISC Diary": 2,
     "FortiGuard PSIRT": 3, "Microsoft MSRC": 3, "Palo Alto Advisories": 3,
-    "Cisco PSIRT": 3, "oss-security": 2, "Chrome Releases": 2,
+    "Cisco PSIRT": 3, "Ivanti Advisories": 3, "oss-security": 2, "Chrome Releases": 2,
     "GitLab": 3, "Jenkins": 3, "Sploitus": 2,
     "Ubuntu (USN)": 3, "Red Hat (CVE)": 3,
     "CVEfeed": 2, "Zero Day Initiative": 3, "Exploit-DB": 2,
@@ -1729,7 +1741,7 @@ SOURCE_WEIGHTS = {
     "Ars Technica (Security)": 1, "TechCrunch (Security)": 1,
     "Graham Cluley": 2, "Security.nl": 1, "The Register": 2,
     "Infosecurity Magazine": 1,
-    "Google Project Zero": 3, "Unit 42 (Palo Alto)": 3, "Securelist (Kaspersky)": 2,
+    "Google Project Zero": 3, "VulnCheck": 2, "Unit 42 (Palo Alto)": 3, "Securelist (Kaspersky)": 2,
     "Google Security Blog": 2, "VirusTotal Blog": 2,
     "SANS ISC": 3, "Bitdefender Labs": 2, "Qualys": 2,
     "Mandiant (GTIG)": 3,

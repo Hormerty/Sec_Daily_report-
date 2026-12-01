@@ -725,6 +725,20 @@ def test_les_sources_ajoutees_le_30_novembre_sont_declarees():
         "fr") == "Multiple vulnerabilities in Moxa AIG-302 Series (16 October 2026)"
 
 
+def test_chaque_source_a_un_poids():
+    """Une source absente de SOURCE_WEIGHTS pese 0 : elle sort plus bas sans un mot."""
+    noms = {source["name"] for source in veille.RSS_SOURCES}
+    manquants = sorted(noms - set(veille.SOURCE_WEIGHTS))
+    assert not manquants, f"sources sans poids : {manquants}"
+
+
+def test_les_cert_nationaux_ajoutes_pesent_trois():
+    """Six CERT nationaux n'avaient aucun poids : ils perdaient trois points."""
+    for nom in ("CERT Santé (FR)", "NKI (Hongrie)", "DNSC (Roumanie)",
+                "SK-CERT (Slovaquie)", "INCIBE-CERT (Espagne)", "NCSC Ireland"):
+        assert veille.SOURCE_WEIGHTS.get(nom) == 3, nom
+
+
 def test_l_alerte_garde_les_psirt_des_produits_suivis(monkeypatch):
     """Une liste limitée aux CERT perdait Cisco PSIRT et MSRC : la stack les fait rentrer."""
     monkeypatch.setattr(veille, "STACK_PRODUCTS", {"Cisco": ["cisco"], "Microsoft 365": ["microsoft 365"]})

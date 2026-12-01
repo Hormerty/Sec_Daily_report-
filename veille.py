@@ -1715,6 +1715,8 @@ SOURCE_WEIGHTS = {
     "CERT/CC": 3,
     "CSIRT Italia": 3, "CIRCL (Luxembourg)": 3, "CERT.at": 3,
     "NSM (Norvège)": 3, "NCSC-FI": 3,
+    "CERT Santé (FR)": 3, "NKI (Hongrie)": 3, "DNSC (Roumanie)": 3,
+    "SK-CERT (Slovaquie)": 3, "INCIBE-CERT (Espagne)": 3, "NCSC Ireland": 3,
     "NCSC-NL": 3, "CERT Polska": 3,
     "BSI CERT-Bund": 3, "CERT-SE": 3, "CERT.hr": 3, "SI-CERT": 3, "Full Disclosure": 2,
     "Safeonweb (Belgique)": 2, "SANS ISC Diary": 2,

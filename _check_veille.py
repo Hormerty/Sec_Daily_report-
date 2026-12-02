@@ -346,7 +346,7 @@ from unittest import mock
 envoye = {}
 
 
-def capture(config, subject, html_body, text_body):
+def capture(config, subject, html_body, text_body, **kwargs):
     envoye.update(subject=subject, html=html_body, text=text_body)
 
 
@@ -1244,7 +1244,7 @@ with tempfile.TemporaryDirectory() as dossier:
     v.ALERT_FILE = str(Path(dossier) / "alertes_envoyees.json")
     envois: list[str] = []
 
-    def capture_alerte(config, subject, html_body, text_body):
+    def capture_alerte(config, subject, html_body, text_body, **kwargs):
         envois.append(subject)
 
     nouveau = v.Article(source="CISA KEV", title="CVE-2026-9999 : Acme Router",

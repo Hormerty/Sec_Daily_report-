@@ -725,6 +725,42 @@ def test_les_sources_ajoutees_le_30_novembre_sont_declarees():
         "fr") == "Multiple vulnerabilities in Moxa AIG-302 Series (16 October 2026)"
 
 
+def test_le_glossaire_allemand_couvre_les_tournures_des_cert_et_de_la_presse():
+    """CERT.at et BSI laissaient « Angriffe gegen » et « nicht spezifizierten Angriff » en allemand.
+
+    Les tournures de la presse allemande sont couvertes aussi, mais « attackieren » reste
+    « attack » : le traduire par « exploit » aurait donné six points de score a tout titre
+    d'attaque, et le score doit refleter ce que le titre dit, pas ce qu'on suppose.
+    """
+    cas = {
+        "Angriffe gegen Checkpoint VPN Lösungen - Hotfix verfügbar":
+            "attacks against Checkpoint VPN solutions - hotfix available",
+        "Update #1: Angriffswelle gegen FortiGate Devices":
+            "Update #1: attack wave against FortiGate Devices",
+        "[NEW] [high] Google Chrome: Multiple vulnerabilities allow nicht spezifizierten Angriff":
+            "[NEW] [high] Google Chrome: Multiple vulnerabilities allow unspecified attack",
+        "Kritische Lücke in Linux' NFS-Server": "critical flaw in Linux' NFS-Server",
+        "Typo3 and Rejetto HFS werden attackiert": "Typo3 and Rejetto HFS are attacked",
+        "Angreifer attackieren Exchange-Server": "attackers attack Exchange-Server",
+        "Warnung vor Angriffen auf Cisco Expressway": "warning of attacks on Cisco Expressway",
+        "Jetzt patchen! Kritische Lücke in Firefox": "Patch now! critical flaw in Firefox",
+        "Zero-Day-Lücke in Ivanti wird aktiv ausgenutzt":
+            "zero-day flaw in Ivanti is actively exploited",
+    }
+    for allemand, attendu in cas.items():
+        assert veille.translate_title(allemand, "de") == attendu, allemand
+
+    # La forme plurielle garde sa traduction d'origine : la remplacer par « security flaws »,
+    # comme le proposait un conseil externe, l'aurait mise en desaccord avec « Schwachstelle »
+    # -> « vulnerability » et avec les formules des CERT deja traduites.
+    assert veille.translate_title("Sicherheitslücken", "de") == "vulnerabilities"
+    assert veille.translate_title("Kritische Sicherheitslücken in Windows", "de") == \
+        "Critical vulnerabilities in Windows"
+
+    # Anti-inflation : une attaque n'est pas une exploitation, et le titre ne doit pas le dire.
+    assert "exploit" not in veille.translate_title("Angreifer attackieren Exchange-Server", "de")
+
+
 def test_chaque_source_a_un_poids():
     """Une source absente de SOURCE_WEIGHTS pese 0 : elle sort plus bas sans un mot."""
     noms = {source["name"] for source in veille.RSS_SOURCES}

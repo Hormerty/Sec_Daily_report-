@@ -784,9 +784,16 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
     assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
-    for nom in veille.EXTRA_SOURCE_NAMES:
-        assert veille.SOURCE_WEIGHTS.get(nom) is not None, f"{nom} sans poids"
-        assert veille.SOURCE_LINKS.get(nom), f"{nom} sans lien de source"
+    # Les trois structures doivent décrire le même ensemble : 122 flux + 8 collecteurs.
+    # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
+    rss = {source["name"] for source in veille.RSS_SOURCES}
+    declarees = rss | set(veille.EXTRA_SOURCE_NAMES)
+    assert set(veille.SOURCE_WEIGHTS) == declarees, (
+        "poids sans source : " + ", ".join(sorted(set(veille.SOURCE_WEIGHTS) - declarees))
+        + " ; sources sans poids : " + ", ".join(sorted(declarees - set(veille.SOURCE_WEIGHTS))))
+    assert set(veille.SOURCE_LINKS) == declarees, (
+        "lien sans source : " + ", ".join(sorted(set(veille.SOURCE_LINKS) - declarees))
+        + " ; sources sans lien : " + ", ".join(sorted(declarees - set(veille.SOURCE_LINKS))))
 
     appeles = (_collecteurs_appeles(veille.main)
                | _collecteurs_appeles(veille.main_alert))

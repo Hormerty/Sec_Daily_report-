@@ -1718,7 +1718,7 @@ SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
 SOURCE_WEIGHTS = {
-    "CERT-FR avis": 3, "CERT-FR": 3, "CERT-FR SCADA": 3, "CERT-EU": 3, "CISA Advisories": 3,
+    "CERT-FR": 3, "CERT-FR SCADA": 3, "CERT-EU": 3, "CISA Advisories": 3,
     "NCSC UK": 3, "JPCERT/CC": 3, "CCB Belgique": 3,
     "CERT/CC": 3,
     "CSIRT Italia": 3, "CIRCL (Luxembourg)": 3, "CERT.at": 3,

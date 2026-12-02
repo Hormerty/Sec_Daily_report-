@@ -1,6 +1,6 @@
 # Cyber security & OSINT watch
 
-A self-hosted daily intelligence brief **built for a European footprint**. It reads 130 public sources, removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
+A self-hosted daily intelligence brief **built for a European footprint**. It reads 130 public sources — 122 RSS feeds and 8 API collectors — removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
 
 No dashboard, no account, no SaaS. A Python script, three GitHub Actions workflows, and your inbox.
 

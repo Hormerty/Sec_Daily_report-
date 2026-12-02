@@ -748,7 +748,9 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
 
     C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
     figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
-    Ce test est le garde-fou : ajouter un `collect_*` sans le classer ici echoue.
+    Ce test est le garde-fou : ajouter un `collect_*` sans le classer ici echoue, et chaque
+    source hors RSS doit aussi avoir son poids et son lien — les deux autres endroits ou une
+    source s'oublie (CISA KEV n'avait pas de poids, six collecteurs n'avaient pas de lien).
     """
     collecteurs = {
         "collect_cisa_kev": veille.SOURCE_KEV,
@@ -765,8 +767,12 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
 
     assert fonctions == set(collecteurs), (
         "collecteur non classe : " + ", ".join(sorted(fonctions ^ set(collecteurs))))
-    assert set(collecteurs.values()) <= set(veille.EXTRA_SOURCE_NAMES)
+    # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
+    assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
+    for nom in veille.EXTRA_SOURCE_NAMES:
+        assert veille.SOURCE_WEIGHTS.get(nom) is not None, f"{nom} sans poids"
+        assert veille.SOURCE_LINKS.get(nom), f"{nom} sans lien de source"
 
 
 def test_les_cert_nationaux_ajoutes_pesent_trois():

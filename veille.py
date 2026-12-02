@@ -1558,6 +1558,12 @@ RSS_SOURCES = [
     {"name": "SI-CERT", "url": "https://www.cert.si/feed/", "category": ALERTS, "country": "SI", "translate": "sl"},
     {"name": "Full Disclosure", "url": "https://seclists.org/rss/fulldisclosure.rss", "category": ALERTS},
     {"name": "SANS ISC Diary", "url": "https://isc.sans.edu/rssfeed.xml", "category": ALERTS},
+    # Heise Security, fil d'alertes. Ce n'est pas l'un des deux flux generalistes refuses en
+    # 1.7.13 (voitures, IA, politique) : vingt entrees par semaine, toutes de la securite
+    # produit. A trancher : la comparaison du 2 decembre 2026 avec les articles deja collectes
+    # montre que la plupart de ces alertes sont deja couvertes (BleepingComputer, The Hacker
+    # News, SecurityWeek, CISA KEV, CERT.at, BSI) ; voir la description de la PR.
+    {"name": "Heise Security (Alertes)", "url": "https://www.heise.de/security/Alerts/feed.xml", "category": ALERTS, "translate": "de"},
     # Vulnérabilités / exploits / avis fournisseurs
     {"name": "FortiGuard PSIRT", "url": "https://filestore.fortinet.com/fortiguard/rss/ir.xml", "category": ALERTS},
     {"name": "Microsoft MSRC", "url": "https://api.msrc.microsoft.com/update-guide/rss", "category": ALERTS, "max": 10},
@@ -1750,7 +1756,7 @@ SOURCE_WEIGHTS = {
     "SK-CERT (Slovaquie)": 3, "INCIBE-CERT (Espagne)": 3, "NCSC Ireland": 3,
     "NCSC-NL": 3, "CERT Polska": 3,
     "BSI CERT-Bund": 3, "CERT-SE": 3, "CERT.hr": 3, "SI-CERT": 3, "Full Disclosure": 2,
-    "Safeonweb (Belgique)": 2, "SANS ISC Diary": 2,
+    "Safeonweb (Belgique)": 2, "SANS ISC Diary": 2, "Heise Security (Alertes)": 3,
     "FortiGuard PSIRT": 3, "Microsoft MSRC": 3, "Palo Alto Advisories": 3,
     "Cisco PSIRT": 3, "Ivanti Advisories": 3, "oss-security": 2, "Chrome Releases": 2,
     "GitLab": 3, "Jenkins": 3, "Sploitus": 2,

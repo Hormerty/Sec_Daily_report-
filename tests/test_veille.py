@@ -761,6 +761,20 @@ def test_le_glossaire_allemand_couvre_les_tournures_des_cert_et_de_la_presse():
     assert "exploit" not in veille.translate_title("Angreifer attackieren Exchange-Server", "de")
 
 
+def test_la_source_heise_alertes_est_declaree():
+    """Le fil d'alertes de heise, pas ses deux flux generalistes refuses en 1.7.13."""
+    noms = {source["name"] for source in veille.RSS_SOURCES}
+    assert "Heise Security (Alertes)" in noms
+    heise = next(s for s in veille.RSS_SOURCES if s["name"] == "Heise Security (Alertes)")
+    assert heise["category"] == veille.ALERTS
+    assert heise.get("translate") == "de"
+    assert veille.SOURCE_WEIGHTS.get("Heise Security (Alertes)") == 3
+
+    urls = {source["url"] for source in veille.RSS_SOURCES}
+    assert "https://www.heise.de/rss/heise-atom.xml" not in urls, "le generaliste reste dehors"
+    assert "https://www.heise.de/security/rss/news-flash.xml" not in urls
+
+
 def test_chaque_source_a_un_poids():
     """Une source absente de SOURCE_WEIGHTS pese 0 : elle sort plus bas sans un mot."""
     noms = {source["name"] for source in veille.RSS_SOURCES}

@@ -384,6 +384,39 @@ assert "CVE-2024-1234" in envoye["html"]
 assert "known-exploited-vulnerabilities-catalog" in envoye["html"]   # en-tête de source cliquable
 print("Nominal pipeline (simulated): OK")
 
+
+# --- Jour calme : l'etat des sources est ecrit meme sans nouvel article -------------------
+enregistres = []
+with mock.patch.multiple(
+    v,
+    validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+    create_session=object,
+    open_db=lambda: None,
+    meta_get=lambda *a, **k: "",
+    collect_cisa_kev=lambda session, seen: ([], None),
+    collect_github_advisories=lambda session, since: ([], None),
+    collect_ransomware_victims=lambda *a, **k: ([], None),
+    collect_hibp=lambda *a, **k: ([], None),
+    collect_euvd=lambda *a, **k: ([], None),
+    collect_redhat=lambda *a, **k: ([], None),
+    collect_nvd_vendors=lambda *a, **k: ([], None),
+    collect_metasploit_cves=lambda *a, **k: ([], None),
+    fetch_mirage_stats=lambda *a, **k: {},
+    collect_source=lambda source, since, seen: ([], None),
+    enrich=lambda session, groups, cache, *a, **k: {},
+    sync_kev=lambda conn, vulns: None,
+    kev_reminders=lambda *a, **k: [],
+    top_vendors=lambda *a, **k: [],
+    weekly_stats=lambda *a, **k: None,
+    send_email=lambda *a, **k: (_ for _ in ()).throw(AssertionError("aucun envoi")),
+    record_source_results=lambda conn, resultats: enregistres.append(dict(resultats)),
+):
+    code_calme = v.main()
+
+assert code_calme == 0, code_calme
+assert enregistres, "un jour calme doit quand meme ecrire l'etat des sources"
+print("Quiet day (source state written): OK")
+
 # --- Pipeline dégradé (toutes les sources en erreur) -----------------------
 with mock.patch.multiple(
     v,

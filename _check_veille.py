@@ -719,13 +719,18 @@ with tempfile.TemporaryDirectory() as _dossier_ms:
     v.METASPLOIT_CACHE_FILE = str(Path(_dossier_ms) / "metasploit.json")
 
     class _RepMs:
+        headers = {}
+
+        def iter_content(self, chunk_size=1):
+            return iter([self.text.encode("utf-8")])
+
         text = "CVE-2026-1111\nCVE-2026-2222\n"
 
         def raise_for_status(self):
             pass
 
     class _SessMs:
-        def get(self, url, timeout=None):
+        def get(self, url, timeout=None, **kwargs):
             return _RepMs()
 
     try:

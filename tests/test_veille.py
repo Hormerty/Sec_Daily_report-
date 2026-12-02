@@ -480,6 +480,7 @@ def test_ubuntu_et_red_hat_sont_declares():
 class _ReponseFactice:
     def __init__(self, charge):
         self._charge = charge
+        self.headers = {}
 
     def raise_for_status(self):
         return None
@@ -487,13 +488,17 @@ class _ReponseFactice:
     def json(self):
         return self._charge
 
+    def iter_content(self, chunk_size=1):
+        import json as _json
+        return iter([_json.dumps(self._charge).encode("utf-8")])
+
 
 class _SessionFactice:
     def __init__(self, charge):
         self._charge = charge
         self.derniere_requete = None
 
-    def get(self, url, params=None, timeout=None, headers=None):
+    def get(self, url, params=None, timeout=None, headers=None, **kwargs):
         self.derniere_requete = {"url": url, "params": params or {}}
         return _ReponseFactice(self._charge)
 
@@ -1224,6 +1229,7 @@ def test_la_ligne_des_sources_n_est_echappee_qu_une_fois():
     assert "<blog>" not in html
     # En texte brut, le nom n'a aucune raison d'être échappé.
     assert veille.sources_line(stats) == (
+
         "Most critical sources: CERT & co (2) · Most prolific: A & B <blog> (3)")
 
 # --- H-2 : une copie du rapport envoye ------------------------------------------------
@@ -1435,3 +1441,123 @@ def test_github_advisories_malware_en_echec_ne_perd_pas_le_reste(monkeypatch):
 
     assert erreur is None
     assert [a.link for a in articles] == ["https://github.com/advisories/GHSA-aaaa-bbbb-cccc"]
+# --- M-5 et M-6 : lectures bornees, champs JSON inattendus --------------------------------
+
+
+class _ReponseMorceaux:
+    def __init__(self, morceaux, entetes=None):
+        self._morceaux = morceaux
+        self.headers = entetes or {}
+
+    def iter_content(self, chunk_size=1):
+        return iter(self._morceaux)
+
+
+class _ReponseJSON:
+    def __init__(self, donnees):
+        self._donnees = donnees
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._donnees
+
+
+class _SessionJSON:
+    def __init__(self, donnees):
+        self._donnees = donnees
+
+    def get(self, *a, **k):
+        return _ReponseJSON(self._donnees)
+
+
+def test_lire_borne_refuse_une_reponse_annoncee_trop_grosse():
+    reponse = _ReponseMorceaux([b"x"], {"Content-Length": "999999"})
+
+    with pytest.raises(ValueError):
+        veille.lire_borne(reponse, plafond=1000)
+
+
+def test_lire_borne_s_arrete_au_plafond():
+    reponse = _ReponseMorceaux([b"a" * 800, b"b" * 800])
+
+    with pytest.raises(ValueError):
+        veille.lire_borne(reponse, plafond=1000)
+
+
+def test_decompresser_borne_refuse_une_bombe():
+    import gzip
+    # gzip, pas zlib.compress : decompresser_borne attend l'enveloppe gzip (16 + MAX_WBITS).
+    bombe = gzip.compress(b"\0" * 1_000_000)
+
+    with pytest.raises(ValueError):
+        veille.decompresser_borne(bombe, plafond=10_000)
+
+
+def test_un_champ_hibp_inattendu_ne_perd_pas_la_source():
+    donnees = [
+        {"Name": "Bonne", "AddedDate": "2026-11-20T00:00:00Z", "PwnCount": 1200,
+         "Domain": "example.com", "DataClasses": ["Emails"]},
+        {"Name": "Etrange", "AddedDate": "2026-11-21T00:00:00Z", "PwnCount": "beaucoup",
+         "Domain": {"hote": "x"}, "DataClasses": []},
+    ]
+
+    articles, erreur = veille.collect_hibp(
+        _SessionJSON(donnees), datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert len(articles) == 2
+    assert {a.link for a in articles} == {
+        "https://haveibeenpwned.com/PwnedWebsites#Bonne",
+        "https://haveibeenpwned.com/PwnedWebsites#Etrange"}
+
+
+def test_un_cvss_github_de_type_inattendu_ne_perd_pas_l_advisory(monkeypatch):
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    donnees = [{
+        "published_at": "2026-11-25T10:00:00Z",
+        "html_url": "https://github.com/advisories/GHSA-zzzz-zzzz-zzzz",
+        "ghsa_id": "GHSA-zzzz-zzzz-zzzz",
+        "cve_id": None,
+        "summary": "An advisory with a strange cvss field",
+        "severity": "high",
+        "cvss": "high",
+    }]
+
+    articles, erreur = veille.collect_github_advisories(
+        _SessionJSON(donnees), datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert len(articles) == 1
+    assert articles[0].cvss is None
+
+# --- M-4 : une echeance globale arrete les enrichissements --------------------------------
+
+
+def test_le_budget_arrete_les_appels_cvss(monkeypatch):
+    article = _article(cves=("CVE-2026-0001",))
+    monkeypatch.setattr(veille, "fetch_epss", lambda session, cves: {})
+    appels = []
+    monkeypatch.setattr(
+        veille, "fetch_cvss",
+        lambda session, cve: appels.append(cve) or (None, False, None))
+    monkeypatch.setattr(veille, "_ECHEANCE", veille.time.monotonic() - 1)
+
+    veille.enrich(object(), {"X": [article]}, {})
+
+    assert appels == []
+
+
+def test_le_budget_arrete_les_appels_ssvc(monkeypatch):
+    article = _article(cves=("CVE-2026-0002",))
+    monkeypatch.setattr(veille, "_ECHEANCE", veille.time.monotonic() - 1)
+    appels = []
+
+    class Session:
+        def get(self, *a, **k):
+            appels.append(a)
+            raise AssertionError("aucune requete ne doit partir")
+
+    assert veille.enrichir_ssvc(Session(), {"X": [article]}) == 0
+    assert appels == []

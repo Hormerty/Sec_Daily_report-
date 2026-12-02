@@ -1486,6 +1486,11 @@ SOURCE_EUVD = "EUVD (ENISA)"
 SOURCE_REDHAT = "Red Hat (CVE)"
 SOURCE_NVD = "NVD (éditeurs)"
 SOURCE_METASPLOIT = "Metasploit (CVE armées)"
+SOURCE_GCP = "GCP (bulletins)"
+#: Flux des bulletins de sécurité Google Cloud : securite uniquement, mais a part.
+#: Toutes les entrees partagent le meme `<updated>` (la reconstruction du flux), le titre est
+#: un identifiant, et la date, la severite et les CVE vivent dans le HTML.
+GCP_FEED = "https://docs.cloud.google.com/feeds/google-cloud-security-bulletins.xml"
 # Cle facultative de l'API PRO (gratuite). Sans elle, le collecteur utilise l'acces anonyme.
 RANSOMWARE_API_KEY = _env_str("RANSOMWARE_API_KEY", "")
 # Jeton GitHub pour l'API Advisory : 5 000 requetes/heure au lieu de 60, quota partage entre tous
@@ -1499,6 +1504,7 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
     SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
+    SOURCE_GCP,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -1745,6 +1751,7 @@ SOURCE_LINKS[SOURCE_EUVD] = "https://euvd.enisa.europa.eu/"
 SOURCE_LINKS[SOURCE_REDHAT] = "https://access.redhat.com/security/"
 SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
 SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
+SOURCE_LINKS[SOURCE_GCP] = "https://docs.cloud.google.com/support/bulletins"
 
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
@@ -1769,6 +1776,7 @@ SOURCE_WEIGHTS = {
     "Have I Been Pwned": 2, "EUVD (ENISA)": 3,
     "NVD (éditeurs)": 2,
     "Metasploit (CVE armées)": 3,
+    "GCP (bulletins)": 3,
     "RansomLook": 2,
     "CyberScoop (Ransomware)": 2, "FrenchBreaches": 2,
     "Databreaches.net": 2, "CNIL": 1, "Dark Web Informer": 2,
@@ -3047,6 +3055,101 @@ def collect_redhat(session: requests.Session, since: datetime):
     return articles, None
 
 
+def _bulletin_gcp(entree: dict) -> dict | None:
+    """Date réelle, sévérité, résumé et CVE d'un bulletin, lus dans son HTML.
+
+    Le flux partage un seul `<updated>` (l'heure de reconstruction) et titre chaque entrée par
+    un identifiant `GCP-2026-NNN` : sans lire le bloc « Published », les trente bulletins
+    seraient datés du même instant et la source paraîtrait fraîche chaque jour.
+    """
+    contenu_html = ""
+    contenu = entree.get("content") or []
+    if contenu:
+        contenu_html = str(contenu[0].get("value") or "")
+    if not contenu_html:
+        contenu_html = str(entree.get("summary") or "")
+    if not contenu_html:
+        return None
+    trouve = re.search(r"Published:\s*(?:</strong>)?\s*(\d{4}-\d{2}-\d{2})", contenu_html)
+    if not trouve:
+        return None
+    try:
+        date = datetime.strptime(trouve.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    severite = ""
+    cellule = re.search(r"<td>\s*(Critical|High|Medium|Low)\s*</td>", contenu_html, re.I)
+    if cellule:
+        severite = cellule.group(1).capitalize()
+    resume = ""
+    bloc = re.search(r"<td>\s*(.*?)</td>", contenu_html, re.S)
+    if bloc:
+        resume = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ",
+                                            html.unescape(bloc.group(1)))).strip()
+    texte = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", contenu_html))).strip()
+    return {"date": date, "severite": severite, "resume": resume, "texte": texte,
+            "cves": tuple(sorted(extract_cves(texte)))}
+
+
+def collect_gcp(session: requests.Session, since: datetime):
+    """Bulletins de sécurité Google Cloud, un flux Atom à part entière.
+
+    `RSS_SOURCES` ne peut pas l'accueillir : les entrées ne portent ni date réelle ni sévérité
+    dans les champs Atom, et les liens ne se distinguent que par leur ancre — les trente
+    bulletins vivent sur une seule page. Le collecteur lit donc le HTML, garde le fragment dans
+    le lien (deux bulletins, deux clés), date chaque article du `Published:` du bulletin, et
+    note la fraîcheur de la même source : sans cela, la source serait datée de la reconstruction
+    du flux et paraîtrait fraîche tous les jours, y compris le jour où Google cesse de publier.
+    """
+    try:
+        reponse = session.get(GCP_FEED, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+        reponse.raise_for_status()
+        flux = feedparser.parse(reponse.content)
+    except (requests.RequestException, AttributeError) as exc:
+        log.warning("%s: %s", SOURCE_GCP, exc)
+        return [], f"{SOURCE_GCP}: {_raison_courte(exc)}"
+    if not flux.entries:
+        log.warning("%s: unreadable feed", SOURCE_GCP)
+        return [], f"{SOURCE_GCP}: unreadable feed"
+
+    articles = []
+    fraicheur: datetime | None = None
+    for entree in flux.entries:
+        lu = _bulletin_gcp(entree)
+        if lu is None:
+            continue
+        date = lu["date"]
+        # La fraîcheur suit le bulletin le plus récent, même quand il sort de la fenêtre.
+        if fraicheur is None or date > fraicheur:
+            fraicheur = date
+        if date < since:
+            continue
+        lien = str(entree.get("link") or "").strip()
+        if not lien.startswith(("http://", "https://")):
+            continue
+        identifiant = str(entree.get("title") or "").strip() or "GCP"
+        titre = f"{identifiant}: {lu['resume']}" if lu["resume"] else identifiant
+        texte = f"{titre} {lu['texte']}"
+        score, _ = compute_criticality(texte)
+        score += SOURCE_WEIGHTS.get(SOURCE_GCP, 0)
+        articles.append(Article(
+            source=SOURCE_GCP,
+            title=titre[:300],
+            link=lien,
+            date=date,
+            category=ALERTS,
+            detail=lu["resume"][:400],
+            tags=analyse_badges(texte, ()),
+            score=score,
+            severity=lu["severite"] or severity_badge(score),
+            cves=lu["cves"],
+        ))
+    if fraicheur is not None:
+        SOURCE_FRAICHEUR[SOURCE_GCP] = fraicheur.date().isoformat()
+    log.info("%s: %d articles", SOURCE_GCP, len(articles))
+    return articles, None
+
+
 def collect_hibp(session: requests.Session, since: datetime):
     """Fuites publiees par Have I Been Pwned : nom, volume et date d'ajout.
 
@@ -3512,6 +3615,17 @@ def enrich_with_mirage(groups: dict[str, list[Article]],
     return enrichis
 
 
+def _github_advisories(session: requests.Session, url: str, parametres: dict,
+                       entetes: dict) -> list:
+    """Une page de l'API Advisory ; leve si le format n'est pas celui attendu."""
+    r = session.get(url, params=parametres, timeout=TIMEOUT, headers=entetes)
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, list):
+        raise ValueError("unexpected format")
+    return data
+
+
 def collect_github_advisories(session: requests.Session, since: datetime):
     """GitHub Advisory Database (API) : complète les flux RSS pour l'open source."""
     url = "https://api.github.com/advisories"
@@ -3520,18 +3634,22 @@ def collect_github_advisories(session: requests.Session, since: datetime):
     entetes = {"Accept": "application/vnd.github+json"}
     if GITHUB_TOKEN:
         entetes["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    parametres = {"per_page": 100, "sort": "published", "direction": "desc"}
     try:
-        r = session.get(url, params={"per_page": 100, "sort": "published",
-                                     "direction": "desc"}, timeout=TIMEOUT, headers=entetes)
-        r.raise_for_status()
-        data = r.json()
+        data = _github_advisories(session, url, parametres, entetes)
     except (requests.RequestException, ValueError) as exc:
         log.warning("GitHub Advisory: %s", exc)
         return [], f"GitHub Advisory: {exc}"
-    if not isinstance(data, list):
-        return [], "GitHub Advisory: unexpected format"
+    # Les avis « paquet malveillant » n'ont pas de CVE : une vague d'avis CVE les sort des cent
+    # plus récents, et la couverture retombait à « au mieux ». Une requête dédiée les ramène.
+    # Un échec de cette seconde requête ne perd pas la première : la source reste lisible.
+    try:
+        data += _github_advisories(session, url, {**parametres, "type": "malware"}, entetes)
+    except (requests.RequestException, ValueError) as exc:
+        log.warning("GitHub Advisory (malware): %s", exc)
 
     articles = []
+    vus: set[str] = set()
     for adv in data:
         if not isinstance(adv, dict):
             continue
@@ -3544,6 +3662,9 @@ def collect_github_advisories(session: requests.Session, since: datetime):
         link = adv.get("html_url") or ""
         if not link.startswith("https://"):
             continue
+        if link in vus:
+            continue                    # la requete malware peut recouper la liste generale
+        vus.add(link)
         cve = adv.get("cve_id") or ""
         ghsa = adv.get("ghsa_id") or ""
         identifier = cve or ghsa or "GHSA"
@@ -4926,6 +5047,11 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             log.exception("%s: unexpected failure", SOURCE_METASPLOIT)
             results.append(([], f"{SOURCE_METASPLOIT}: unexpected error ({type(exc).__name__})"))
+        try:
+            results.append(collect_gcp(session, since))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("%s: unexpected failure", SOURCE_GCP)
+            results.append(([], f"{SOURCE_GCP}: unexpected error ({type(exc).__name__})"))
         with ThreadPoolExecutor(max_workers=8) as pool:
             results += list(pool.map(
                 lambda s: collect_source(s, since, seen), RSS_SOURCES))
@@ -5350,6 +5476,11 @@ def main_alert() -> int:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s: unexpected failure", SOURCE_METASPLOIT)
         results.append(([], f"{SOURCE_METASPLOIT}: unexpected error ({type(exc).__name__})"))
+    try:
+        results.append(collect_gcp(session, since))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("%s: unexpected failure", SOURCE_GCP)
+        results.append(([], f"{SOURCE_GCP}: unexpected error ({type(exc).__name__})"))
     with ThreadPoolExecutor(max_workers=8) as pool:
         results += list(pool.map(lambda s: collect_source(s, since, set()), sources_alerte()))
 

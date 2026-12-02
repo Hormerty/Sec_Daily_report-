@@ -131,6 +131,23 @@ measured held twenty-two CVEs, each with its severity and CVSS score.
 Debian was checked as well and left out: its security tracker publishes no feed, and the bulk
 JSON is 90 MB per fetch.
 
+## Cloud providers
+
+[Google Cloud](https://docs.cloud.google.com/support/bulletins) publishes its security bulletins
+as an Atom feed (98 KB, thirty entries, security only). It cannot be declared as an RSS source:
+every entry carries the feed's rebuild time as `<updated>`, the title is a bulletin identifier
+(`GCP-2026-091`), and the real `Published:` date, the severity and the CVEs live in the HTML; the
+links are anchors on a single page. `collect_gcp` therefore reads the HTML, keeps the anchor in the
+link — two bulletins, two seen keys — dates each article from its own `Published:`, records the
+source freshness from the same date (otherwise the source would look fresh every day, including
+the day Google stops publishing), scores it with the source weight, and declares it in the four
+places the completeness test enforces.
+
+The GitHub Advisory collector runs a second, dedicated query for `type=malware`: those
+advisories carry no CVE and drop out of the 100 most recent as soon as a CVE wave arrives, so the
+malicious-package coverage was best-effort. A failure of that second query does not lose the
+first — the source stays green, and the warning goes to the log.
+
 ## Verified, integration pending
 
 Nothing at present.
@@ -256,7 +273,7 @@ not a source for a daily brief, and it would mean sending the user's dependency 
 third party. Left out, but worth remembering if the stack ever accepts a lockfile.
 
 What both do well is deduplicate per vulnerability and merge severity data. That is precisely
-what the engine already does across its 130 sources (122 RSS feeds and 8 API collectors), with
+what the engine already does across its 131 sources (122 RSS feeds and 9 API collectors), with
 the country provenance kept.
 
 **[CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5) <!-- statut: accepte -->: the official CVE List.**

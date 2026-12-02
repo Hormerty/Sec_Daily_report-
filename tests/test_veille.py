@@ -792,7 +792,7 @@ def _collecteurs_appeles(fonction) -> set[str]:
 
 
 def test_chaque_collecteur_api_est_declare_dans_le_total():
-    """Huit collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
+    """Neuf collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
 
     C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
     figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
@@ -805,6 +805,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     collecteurs = {
         "collect_cisa_kev": veille.SOURCE_KEV,
         "collect_euvd": veille.SOURCE_EUVD,
+        "collect_gcp": veille.SOURCE_GCP,
         "collect_github_advisories": veille.SOURCE_GITHUB,
         "collect_hibp": veille.SOURCE_HIBP,
         "collect_metasploit_cves": veille.SOURCE_METASPLOIT,
@@ -820,7 +821,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
     assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
-    # Les trois structures doivent décrire le même ensemble : 122 flux + 8 collecteurs.
+    # Les trois structures doivent décrire le même ensemble : 122 flux + 9 collecteurs.
     # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
     rss = {source["name"] for source in veille.RSS_SOURCES}
     declarees = rss | set(veille.EXTRA_SOURCE_NAMES)
@@ -1224,3 +1225,152 @@ def test_la_ligne_des_sources_n_est_echappee_qu_une_fois():
     # En texte brut, le nom n'a aucune raison d'être échappé.
     assert veille.sources_line(stats) == (
         "Most critical sources: CERT & co (2) · Most prolific: A & B <blog> (3)")
+
+# --- Collecteur GCP : date reelle, ancre conservee, fraicheur du bulletin ------------------
+
+ATOM_GCP = """<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Google Cloud security bulletins</title>
+  <updated>2026-11-30T20:05:54+00:00</updated>
+  <entry>
+    <title>GCP-2026-091</title>
+    <link href="https://docs.cloud.google.com/support/bulletins/index#gcp-2026-091"/>
+    <id>tag:google.com,2016:google-cloud-security-bulletins#gcp-2026-091</id>
+    <updated>2026-11-30T20:05:54+00:00</updated>
+    <content type="html">&lt;p&gt;&lt;strong&gt;Published:&lt;/strong&gt; 2026-11-25&lt;/p&gt;
+      &lt;table&gt;&lt;tr&gt;&lt;td&gt;According to VMware advisory, multiple vulnerabilities
+      in vCenter.&lt;/td&gt;&lt;td&gt;Critical&lt;/td&gt;
+      &lt;td&gt;&lt;a href="x"&gt;CVE-2026-123903&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</content>
+  </entry>
+  <entry>
+    <title>GCP-2026-090</title>
+    <link href="https://docs.cloud.google.com/support/bulletins/index#gcp-2026-090"/>
+    <id>tag:google.com,2016:google-cloud-security-bulletins#gcp-2026-090</id>
+    <updated>2026-11-30T20:05:54+00:00</updated>
+    <content type="html">&lt;p&gt;&lt;strong&gt;Published:&lt;/strong&gt; 2026-11-20&lt;/p&gt;
+      &lt;table&gt;&lt;tr&gt;&lt;td&gt;A flaw in BigQuery.&lt;/td&gt;&lt;td&gt;High&lt;/td&gt;
+      &lt;td&gt;&lt;a href="x"&gt;CVE-2026-123900&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</content>
+  </entry>
+</feed>
+"""
+
+
+class _ReponseFlux:
+    def __init__(self, contenu: bytes) -> None:
+        self.content = contenu
+        self.status_code = 200
+
+    def raise_for_status(self) -> None:
+        pass
+
+
+class _SessionFlux:
+    def __init__(self, contenu: bytes) -> None:
+        self.contenu = contenu
+
+    def get(self, *a, **k):
+        return _ReponseFlux(self.contenu)
+
+
+def test_collect_gcp_date_chaque_bulletin_et_garde_l_ancre():
+    veille.SOURCE_FRAICHEUR.clear()
+    session = _SessionFlux(ATOM_GCP.encode("utf-8"))
+
+    articles, erreur = veille.collect_gcp(
+        session, datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    # Les deux entrees partagent le meme <updated> : la date vient du Published: du HTML.
+    assert [a.date.date().isoformat() for a in articles] == ["2026-11-25", "2026-11-20"]
+    # Les trente bulletins vivent sur une page : seules les ancres les distinguent.
+    assert len({a.link for a in articles}) == 2
+    assert articles[0].link.endswith("#gcp-2026-091")
+    assert "CVE-2026-123903" in articles[0].cves
+    assert articles[0].severity == "Critical"
+    assert articles[0].title.startswith("GCP-2026-091:")
+    assert articles[0].score >= veille.SOURCE_WEIGHTS[veille.SOURCE_GCP]
+
+
+def test_la_fraicheur_gcp_suit_le_bulletin_pas_la_reconstruction():
+    veille.SOURCE_FRAICHEUR.clear()
+    session = _SessionFlux(ATOM_GCP.encode("utf-8"))
+
+    articles, erreur = veille.collect_gcp(
+        session, datetime(2026, 12, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert articles == []                      # hors fenetre : rien ce jour-la
+    # Mais la source n'est pas fraiche pour autant : le bulletin le plus recent date du 25.
+    assert veille.SOURCE_FRAICHEUR[veille.SOURCE_GCP] == "2026-11-25"
+
+# --- GitHub Advisory : les paquets malveillants ont leur propre requete --------------------
+
+
+class _ReponseAdvisory:
+    def __init__(self, donnees):
+        self._donnees = donnees
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._donnees
+
+
+class _SessionAdvisory:
+    def __init__(self):
+        self.appels = []
+
+    def get(self, url, params=None, **k):
+        params = dict(params or {})
+        self.appels.append(params)
+        if params.get("type") == "malware":
+            return _ReponseAdvisory([{
+                "published_at": "2026-11-24T10:00:00Z",
+                "html_url": "https://github.com/advisories/GHSA-mmmm-nnnn-oooo",
+                "ghsa_id": "GHSA-mmmm-nnnn-oooo",
+                "cve_id": None,
+                "summary": "Malicious code in eva (npm)",
+                "severity": None,
+                "cvss": None,
+            }])
+        return _ReponseAdvisory([{
+            "published_at": "2026-11-25T10:00:00Z",
+            "html_url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+            "ghsa_id": "GHSA-aaaa-bbbb-cccc",
+            "cve_id": "CVE-2026-1111",
+            "summary": "Prototype pollution in eva",
+            "severity": "high",
+            "cvss": {"score": 8.1},
+        }])
+
+
+def test_github_advisories_couvre_aussi_les_paquets_malveillants(monkeypatch):
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    session = _SessionAdvisory()
+
+    articles, erreur = veille.collect_github_advisories(
+        session, datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert {a.link for a in articles} == {
+        "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+        "https://github.com/advisories/GHSA-mmmm-nnnn-oooo"}
+    assert any("Malicious code in eva" in a.title for a in articles)
+    assert any(appel.get("type") == "malware" for appel in session.appels)
+
+
+def test_github_advisories_malware_en_echec_ne_perd_pas_le_reste(monkeypatch):
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+
+    class SessionPartielle(_SessionAdvisory):
+        def get(self, url, params=None, **k):
+            if (params or {}).get("type") == "malware":
+                raise veille.requests.ConnectionError("boom")
+            return super().get(url, params=params, **k)
+
+    articles, erreur = veille.collect_github_advisories(
+        SessionPartielle(), datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert [a.link for a in articles] == ["https://github.com/advisories/GHSA-aaaa-bbbb-cccc"]

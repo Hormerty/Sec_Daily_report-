@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import csv
-import gzip
 import html
 import io
 import json
@@ -24,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -115,6 +115,25 @@ META_DERNIERE_VEILLE = "derniere_veille"
 FORCE_VEILLE = _env_bool("FORCE_VEILLE", False)
 MAX_KEV = 25
 TIMEOUT = 15
+#: Plafond d'une réponse HTTP : un flux hostile, ou un export qui grossit, ne doit pas faire
+#: monter le processus à plusieurs Go sans que la source fautive soit nommée.
+TAILLE_MAX_REPONSE = _env_int("TAILLE_MAX_REPONSE", 8_000_000, 100_000)
+#: Budget des enrichissements, en secondes à partir du début du run. Les boucles d'enrichissement
+#: (CVSS, SSVC) s'arrêtent proprement au-delà, au lieu de laisser le planificateur tuer le
+#: processus au milieu d'un envoi (M-4 : 40 CVE x 15 s valaient 600 s à elles seules).
+BUDGET_ENRICHISSEMENT = _env_int("BUDGET_ENRICHISSEMENT", 600, 30)
+_ECHEANCE: float | None = None
+
+
+def demarrer_budget(secondes: int | None = None) -> None:
+    """Fixe l'échéance des enrichissements pour ce run (None : le budget par défaut)."""
+    global _ECHEANCE
+    _ECHEANCE = time.monotonic() + (BUDGET_ENRICHISSEMENT if secondes is None else secondes)
+
+
+def _budget_epuise() -> bool:
+    """Vrai quand l'échéance du run est passée ; les boucles d'enrichissement s'arrêtent."""
+    return _ECHEANCE is not None and time.monotonic() >= _ECHEANCE
 
 TIMEZONE_NAME = _env_str("TZ", "Europe/Brussels")
 try:
@@ -2448,6 +2467,52 @@ def _raison_courte(exc: Exception) -> str:
     return nom
 
 
+def lire_borne(reponse, plafond: int | None = None) -> bytes:
+    """Corps d'une réponse, borné ; refuse au-delà du plafond.
+
+    `r.content` charge tout en mémoire : un flux hostile, ou un export qui grossit, faisait
+    monter le processus à plusieurs Go sans nommer la source fautive. La lecture se fait par
+    morceaux et s'arrête au plafond ; un `Content-Length` déjà trop grand est refusé avant.
+    """
+    plafond = TAILLE_MAX_REPONSE if plafond is None else plafond
+    entetes = getattr(reponse, "headers", None) or {}
+    annonce = str(entetes.get("Content-Length") or "").strip()
+    if annonce.isdigit() and int(annonce) > plafond:
+        raise ValueError(f"reponse annoncee trop volumineuse ({annonce} octets)")
+    morceaux = []
+    taille = 0
+    for morceau in reponse.iter_content(chunk_size=64 * 1024):
+        if not morceau:
+            continue
+        taille += len(morceau)
+        if taille > plafond:
+            raise ValueError(f"reponse trop volumineuse (> {plafond} octets)")
+        morceaux.append(morceau)
+    return b"".join(morceaux)
+
+
+def decompresser_borne(donnees: bytes, plafond: int | None = None) -> bytes:
+    """Décompression gzip bornée : un fichier piégé peut rendre plusieurs Go."""
+    plafond = TAILLE_MAX_REPONSE if plafond is None else plafond
+    flux = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    sortie = flux.decompress(donnees, plafond)
+    if flux.unconsumed_tail or not flux.eof:
+        raise ValueError(f"flux gzip interrompu ou trop volumineux (> {plafond} octets)")
+    return sortie
+
+
+def _valeur_cvss(brut) -> float | None:
+    """Score CVSS d'un champ JSON, ou None : un type inattendu ne doit pas perdre la source."""
+    if isinstance(brut, dict):
+        brut = brut.get("score")
+    if brut is None or isinstance(brut, bool):
+        return None
+    try:
+        return float(brut)
+    except (TypeError, ValueError):
+        return None
+
+
 def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
     """Récupère un flux, avec une seconde tentative sous un agent de lecteur.
 
@@ -3081,8 +3146,14 @@ def collect_hibp(session: requests.Session, since: datetime):
         nom = str(f.get("Name") or f.get("Title") or "").strip()
         if not nom:
             continue
-        comptes = int(f.get("PwnCount") or 0)
-        code = tld_country(f.get("Domain") or "")
+        try:
+            comptes = int(f.get("PwnCount") or 0)
+        except (TypeError, ValueError):
+            comptes = 0
+        domaine = f.get("Domain")
+        # Un champ de type inattendu ne doit pas supprimer la source entiere : l'entree garde sa
+        # valeur par defaut et le reste du flux reste lisible (M-6).
+        code = tld_country(domaine) if isinstance(domaine, str) else ""
         score = 6 + (1 if comptes >= 100_000 else 0) + (1 if comptes >= 1_000_000 else 0)
         if code:
             score += 3 if code in HOME_COUNTRIES else 1
@@ -3114,9 +3185,10 @@ def collect_euvd(session: requests.Session, since: datetime):
     """
     url = "https://euvdservices.enisa.europa.eu/api/kev/dump"
     try:
-        response = session.get(url, timeout=TIMEOUT, headers={"Accept": "application/json"})
+        response = session.get(url, timeout=TIMEOUT,
+                               headers={"Accept": "application/json"}, stream=True)
         response.raise_for_status()
-        entrees = response.json()
+        entrees = json.loads(lire_borne(response))
         if isinstance(entrees, dict):
             entrees = entrees.get("items") or entrees.get("data") or []
         if not isinstance(entrees, list):
@@ -3302,9 +3374,9 @@ def dedupe_ransomware(results: list) -> list:
 def collect_cisa_kev(session: requests.Session, seen: set[str]):
     url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     try:
-        response = session.get(url, timeout=TIMEOUT)
+        response = session.get(url, timeout=TIMEOUT, stream=True)
         response.raise_for_status()
-        data = response.json()
+        data = json.loads(lire_borne(response))
         vulns = data.get("vulnerabilities", []) if isinstance(data, dict) else []
         if not isinstance(vulns, list):
             raise ValueError("invalid vulnerabilities field")
@@ -3410,9 +3482,9 @@ def collect_metasploit_cves(session: requests.Session):
     le passage du simple PoC au stade armé, souvent avant l'inscription au KEV.
     """
     try:
-        response = session.get(METASPLOIT_URL, timeout=TIMEOUT)
+        response = session.get(METASPLOIT_URL, timeout=TIMEOUT, stream=True)
         response.raise_for_status()
-        texte = response.text
+        texte = lire_borne(response).decode("utf-8", "replace")
     except requests.RequestException as exc:
         log.warning("%s: %s", SOURCE_METASPLOIT, exc)
         return [], f"{SOURCE_METASPLOIT}: {exc}"
@@ -3549,7 +3621,7 @@ def collect_github_advisories(session: requests.Session, since: datetime):
         identifier = cve or ghsa or "GHSA"
         summary = adv.get("summary") or "GitHub advisory"
         title = f"{identifier}: {summary}"[:300]
-        cvss = (adv.get("cvss") or {}).get("score")
+        cvss = _valeur_cvss(adv.get("cvss"))
         severity = (adv.get("severity") or "").lower()
         score = 4
         if severity == "critical":
@@ -3582,7 +3654,7 @@ def collect_github_advisories(session: requests.Session, since: datetime):
                 cves=tuple(sorted(cves)),
                 ttps=detect_ttps(text),
                 actors=detect_actors(text),
-                cvss=float(cvss) if isinstance(cvss, (int, float)) else None,
+                cvss=cvss,
             )
         )
     articles.sort(key=lambda a: (a.score, a.date), reverse=True)
@@ -3644,9 +3716,11 @@ _EPSS_CACHE: dict[str, float] | None = None
 def _load_epss_bulk(session: requests.Session) -> dict[str, float]:
     """Télécharge le CSV quotidien EPSS (une requête, tous les scores)."""
     try:
-        r = session.get(EPSS_CSV_URL, timeout=60)
+        r = session.get(EPSS_CSV_URL, timeout=60, stream=True)
         r.raise_for_status()
-        with gzip.open(io.BytesIO(r.content), "rt", encoding="utf-8-sig", newline="") as stream:
+        donnees = decompresser_borne(lire_borne(r))
+        with io.TextIOWrapper(io.BytesIO(donnees), encoding="utf-8-sig",
+                              newline="") as stream:
             rows = (line for line in stream if not line.startswith("#"))
             result: dict[str, float] = {}
             for row in csv.DictReader(rows):
@@ -3722,7 +3796,7 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
     """Retourne (score, limite_de_debit_atteinte, produit_ou_None)."""
     headers = {"apiKey": NVD_API_KEY} if NVD_API_KEY else {}
     try:
-        r = session.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=20)
+        r = session.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=20, stream=True)
     except requests.RequestException as exc:
         log.warning("NVD %s: %s", cve, exc)
         return None, False, None
@@ -3736,8 +3810,8 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
     if r.status_code != 200:
         return None, False, None
     try:
-        vulns = r.json().get("vulnerabilities", [])
-    except ValueError:
+        vulns = json.loads(lire_borne(r)).get("vulnerabilities", [])
+    except (ValueError, AttributeError):
         return None, False, None
     if not vulns:
         return None, False, None  # CVE trop récente, pas encore analysée par le NVD
@@ -3766,6 +3840,9 @@ def enrich(session: requests.Session, groups: dict[str, list[Article]],
     to_fetch = [c for c in order if c not in cvss][:MAX_CVSS]
     pause = 0.7 if NVD_API_KEY else 6.5
     for i, c in enumerate(to_fetch):
+        if _budget_epuise():
+            log.warning("CVSS: budget epuise, %d CVE non interrogees", len(to_fetch) - i)
+            break
         if i:
             time.sleep(pause)
         score, rate_limited, produit = fetch_cvss(session, c)
@@ -4735,7 +4812,10 @@ def enrichir_ssvc(session: requests.Session, groups: dict[str, list[Article]],
 
     nouvelles = 0
     ajouts = 0
-    for cve in demandees:
+    for index, cve in enumerate(demandees):
+        if _budget_epuise():
+            log.warning("SSVC: budget epuise, %d CVE non interrogees", len(demandees) - index)
+            break
         url = _url_vulnrichment(cve)
         if not url:
             continue
@@ -4848,6 +4928,7 @@ def main() -> int:
     seen = set(previous)
     since = datetime.now(timezone.utc) - timedelta(hours=WINDOW_HOURS)
     session = create_session()
+    demarrer_budget()
     conn = open_db()
 
     # Garde de redondance : si le rapport du jour est déjà parti (créneaux précédents), on s'arrête
@@ -5283,6 +5364,7 @@ def main_alert() -> int:
     known = set(previous)
     since = datetime.now(timezone.utc) - timedelta(hours=ALERT_WINDOW_HOURS)
     session = create_session()
+    demarrer_budget()
     try:
         results = [collect_cisa_kev(session, set())]
     except Exception as exc:  # noqa: BLE001 - KEV ne doit pas empêcher les RSS

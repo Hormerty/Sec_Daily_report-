@@ -1494,9 +1494,11 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 
 # Sources hors flux RSS, collectees par du code dedie. Cette liste fait foi : le total affiche
 # s'en deduit, donc ajouter un collecteur sans mettre le compteur a jour devient impossible.
+# Red Hat y manquait : `collect_redhat` tournait a chaque passage, mais le total affiche
+# (122 + 7) ignorait cette huitieme source. Le test de completude le verifie desormais.
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
-    SOURCE_HIBP, SOURCE_EUVD, SOURCE_NVD, SOURCE_METASPLOIT,
+    SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -1737,11 +1739,17 @@ def _site_root(url: str) -> str:
 SOURCE_LINKS: dict[str, str] = {s["name"]: _site_root(s["url"]) for s in RSS_SOURCES}
 SOURCE_LINKS[SOURCE_KEV] = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
 SOURCE_LINKS[SOURCE_GITHUB] = "https://github.com/advisories"
+SOURCE_LINKS[SOURCE_RANSOMWARE_API] = "https://www.ransomware.live/"
+SOURCE_LINKS[SOURCE_HIBP] = "https://haveibeenpwned.com/"
+SOURCE_LINKS[SOURCE_EUVD] = "https://euvd.enisa.europa.eu/"
+SOURCE_LINKS[SOURCE_REDHAT] = "https://access.redhat.com/security/"
+SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
+SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
 SOURCE_WEIGHTS = {
-    "CERT-FR avis": 3, "CERT-FR": 3, "CERT-FR SCADA": 3, "CERT-EU": 3, "CISA Advisories": 3,
+    "CERT-FR": 3, "CERT-FR SCADA": 3, "CERT-EU": 3, "CISA Advisories": 3,
     "NCSC UK": 3, "JPCERT/CC": 3, "CCB Belgique": 3,
     "CERT/CC": 3,
     "CSIRT Italia": 3, "CIRCL (Luxembourg)": 3, "CERT.at": 3,
@@ -1764,7 +1772,7 @@ SOURCE_WEIGHTS = {
     "RansomLook": 2,
     "CyberScoop (Ransomware)": 2, "FrenchBreaches": 2,
     "Databreaches.net": 2, "CNIL": 1, "Dark Web Informer": 2,
-    "GitHub Advisory": 3,
+    "GitHub Advisory": 3, "CISA KEV": 3,
     "BleepingComputer": 1, "The Hacker News": 1, "Krebs on Security": 2,
     "Cybersecurity Dive": 2,
     "The Record": 2, "SecurityWeek": 1, "Dark Reading": 2, "Help Net Security": 1,
@@ -4536,7 +4544,9 @@ def build_message(sender: str, recipient: str, subject: str,
     msg = MIMEMultipart("alternative")
     msg["Subject"], msg["From"], msg["To"] = subject, sender, recipient
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain="noursecbot.local")
+    # Pas de domaine invente : `noursecbot.local` est un domaine mDNS qui n'existe pas, et
+    # certains filtres le penalisent. Sans argument, `make_msgid` prend le nom de la machine.
+    msg["Message-ID"] = make_msgid()
     msg.attach(_mime_part(text_body, "plain"))
     msg.attach(_mime_part(html_body, "html"))  # le HTML en dernier = version préférée
     return msg

@@ -142,6 +142,17 @@ def test_build_subject_garde_la_date_jour_mois_annee():
     assert calme.endswith("22/11/2026")
 
 
+def test_le_message_id_ne_porte_pas_un_domaine_invente():
+    """`noursecbot.local` est un domaine mDNS qui n'existe pas : certains filtres le pénalisent."""
+    message = veille.build_message("a@example.com", "b@example.com", "sujet",
+                                   "<p>corps</p>", "corps")
+
+    identifiant = message["Message-ID"]
+
+    assert "@" in identifiant and identifiant.endswith(">")
+    assert "noursecbot.local" not in identifiant
+
+
 # --- Périmètre éditable -----------------------------------------------------
 
 def test_configuration_absente_laisse_les_defauts(tmp_path):
@@ -766,6 +777,68 @@ def test_chaque_source_a_un_poids():
     noms = {source["name"] for source in veille.RSS_SOURCES}
     manquants = sorted(noms - set(veille.SOURCE_WEIGHTS))
     assert not manquants, f"sources sans poids : {manquants}"
+
+
+def _collecteurs_appeles(fonction) -> set[str]:
+    """Les `collect_*` réellement appelés dans le corps d'une fonction de collecte."""
+    import ast
+    import inspect
+    import textwrap
+
+    arbre = ast.parse(textwrap.dedent(inspect.getsource(fonction)))
+    return {noeud.func.id for noeud in ast.walk(arbre)
+            if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name)
+            and noeud.func.id.startswith("collect_")}
+
+
+def test_chaque_collecteur_api_est_declare_dans_le_total():
+    """Huit collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
+
+    C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
+    figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
+    Ce test est le garde-fou : ajouter un `collect_*` sans le classer ici echoue, et chaque
+    source hors RSS doit aussi avoir son poids et son lien — les deux autres endroits ou une
+    source s'oublie (CISA KEV n'avait pas de poids, six collecteurs n'avaient pas de lien).
+    Il verifie aussi les appels reels : une source declaree mais jamais appelee mentirait
+    dans l'autre sens.
+    """
+    collecteurs = {
+        "collect_cisa_kev": veille.SOURCE_KEV,
+        "collect_euvd": veille.SOURCE_EUVD,
+        "collect_github_advisories": veille.SOURCE_GITHUB,
+        "collect_hibp": veille.SOURCE_HIBP,
+        "collect_metasploit_cves": veille.SOURCE_METASPLOIT,
+        "collect_nvd_vendors": veille.SOURCE_NVD,
+        "collect_ransomware_victims": veille.SOURCE_RANSOMWARE_API,
+        "collect_redhat": veille.SOURCE_REDHAT,
+    }
+    fonctions = {nom for nom in dir(veille) if nom.startswith("collect_")}
+    fonctions -= {"collect_rss", "collect_source"}       # lectures de flux, pas des API
+
+    assert fonctions == set(collecteurs), (
+        "collecteur non classe : " + ", ".join(sorted(fonctions ^ set(collecteurs))))
+    # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
+    assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
+    assert veille.EXTRA_SOURCES == len(collecteurs)
+    # Les trois structures doivent décrire le même ensemble : 122 flux + 8 collecteurs.
+    # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
+    rss = {source["name"] for source in veille.RSS_SOURCES}
+    declarees = rss | set(veille.EXTRA_SOURCE_NAMES)
+    assert set(veille.SOURCE_WEIGHTS) == declarees, (
+        "poids sans source : " + ", ".join(sorted(set(veille.SOURCE_WEIGHTS) - declarees))
+        + " ; sources sans poids : " + ", ".join(sorted(declarees - set(veille.SOURCE_WEIGHTS))))
+    assert set(veille.SOURCE_LINKS) == declarees, (
+        "lien sans source : " + ", ".join(sorted(set(veille.SOURCE_LINKS) - declarees))
+        + " ; sources sans lien : " + ", ".join(sorted(declarees - set(veille.SOURCE_LINKS))))
+
+    appeles = (_collecteurs_appeles(veille.main)
+               | _collecteurs_appeles(veille.main_alert))
+    appeles -= {"collect_rss", "collect_source"}          # le pool les appelle sans leur nom
+    manquants = set(collecteurs) - appeles
+    en_trop = appeles - set(collecteurs)
+    assert not manquants and not en_trop, (
+        f"declare mais non appele : {sorted(manquants)} ; "
+        f"appele mais non declare : {sorted(en_trop)}")
 
 
 def test_les_cert_nationaux_ajoutes_pesent_trois():

@@ -1463,9 +1463,11 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 
 # Sources hors flux RSS, collectees par du code dedie. Cette liste fait foi : le total affiche
 # s'en deduit, donc ajouter un collecteur sans mettre le compteur a jour devient impossible.
+# Red Hat y manquait : `collect_redhat` tournait a chaque passage, mais le total affiche
+# (122 + 7) ignorait cette huitieme source. Le test de completude le verifie desormais.
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
-    SOURCE_HIBP, SOURCE_EUVD, SOURCE_NVD, SOURCE_METASPLOIT,
+    SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -4505,7 +4507,9 @@ def build_message(sender: str, recipient: str, subject: str,
     msg = MIMEMultipart("alternative")
     msg["Subject"], msg["From"], msg["To"] = subject, sender, recipient
     msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain="noursecbot.local")
+    # Pas de domaine invente : `noursecbot.local` est un domaine mDNS qui n'existe pas, et
+    # certains filtres le penalisent. Sans argument, `make_msgid` prend le nom de la machine.
+    msg["Message-ID"] = make_msgid()
     msg.attach(_mime_part(text_body, "plain"))
     msg.attach(_mime_part(html_body, "html"))  # le HTML en dernier = version préférée
     return msg

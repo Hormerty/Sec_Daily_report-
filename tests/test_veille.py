@@ -1561,3 +1561,27 @@ def test_le_budget_arrete_les_appels_ssvc(monkeypatch):
 
     assert veille.enrichir_ssvc(Session(), {"X": [article]}) == 0
     assert appels == []
+
+# --- B-19, B-21 : l'apercu copie son cache, les rubriques comptent comme affichees ---------
+
+
+def test_l_apercu_copie_le_cache_ssvc(tmp_path, monkeypatch):
+    """Sans cette copie, l'apercu recalculait le SSVC dans un dossier jetable (B-19)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / veille.SSVC_CACHE_FILE).write_text("{}", encoding="utf-8")
+
+    with veille._preview_state():
+        assert Path(veille.SSVC_CACHE_FILE).exists()
+
+
+def test_les_articles_des_rubriques_comptent_comme_affiches():
+    """Un article reinjecte par la rubrique pays ne doit pas revenir le lendemain (B-21)."""
+    articles = [_article(source="Alertes", link=f"https://example.com/{i}") for i in range(3)]
+    articles[2].countries = ("FR",)
+    groupes = {"Alertes": articles}
+
+    liens = veille.liens_affiches(groupes, email_limit=1)
+
+    assert "https://example.com/0" in liens       # la liste plafonnee
+    assert "https://example.com/2" in liens       # reinjecte par la rubrique pays
+    assert "https://example.com/1" not in liens

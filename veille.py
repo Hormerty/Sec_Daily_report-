@@ -4293,6 +4293,22 @@ def inject_section_articles(groups: dict[str, list[Article]],
     return displayed
 
 
+def liens_affiches(groups: dict[str, list[Article]], email_limit: int) -> set[str]:
+    """Les liens réellement présents dans le rapport envoyé.
+
+    La liste plafonnée ne suffit pas : les rubriques pays et produits réinjectent jusqu'à 24
+    articles (`inject_section_articles`), et la section « priorités du jour » en affiche
+    d'autres. Les compter comme affichés évite qu'ils reviennent le lendemain comme « cachés »
+    par le plafond (B-21).
+    """
+    affiches = {source: list(items)
+                for source, items in limit_for_email(groups, email_limit).items()}
+    inject_section_articles(groups, affiches)
+    liens = {a.link for items in affiches.values() for a in items}
+    liens |= {a.link for a in top_priorities(groups)}
+    return liens
+
+
 def _etiquette_langue(titre: str) -> str:
     """« [fr] » après un titre étranger : le lecteur sait pourquoi il ne le comprend pas."""
     langue = detecter_langue(titre)
@@ -5057,7 +5073,8 @@ def _preview_state():
     """
     ancien = os.getcwd()
     with tempfile.TemporaryDirectory(prefix="veille-apercu-") as tmp:
-        for nom in (SEEN_FILE, DB_FILE, KEV_CACHE_FILE, METASPLOIT_CACHE_FILE):
+        for nom in (SEEN_FILE, DB_FILE, KEV_CACHE_FILE, METASPLOIT_CACHE_FILE,
+                    SSVC_CACHE_FILE, ALERT_FILE):
             source = Path(nom)
             if source.exists():
                 shutil.copy2(source, Path(tmp) / source.name)
@@ -5187,6 +5204,10 @@ def main() -> int:
                              a.title[:90], f" ({m})" if m else "")
 
         if not groups and not errors and not PREVIEW:
+            # Même un jour calme doit écrire l'état des sources : sans cela, un jour sans
+            # nouvel article n'avançait aucun compteur, et une source silencieuse restait
+            # indiscernable d'une source morte (B-20).
+            record_source_results(conn, SOURCE_RESULTS)
             log.info("Nothing new: no e-mail sent.")
             return 0
 
@@ -5279,9 +5300,7 @@ def main() -> int:
 
         # On ne mémorise qu'APRÈS un envoi réussi : si l'envoi échoue, rien n'est perdu.
         all_links = {a.link for items in groups.values() for a in items}
-        shown_links = {a.link for items in limit_for_email(groups, email_limit).values()
-                       for a in items}
-        shown_links |= {a.link for a in top_priorities(groups)}
+        shown_links = liens_affiches(groups, email_limit)
         hidden = all_links - shown_links  # coupés par le plafond : ils pourront revenir
         save_seen_links(previous, [link for link in new_links if link not in hidden])
         store_stats(conn, groups, infos, today)

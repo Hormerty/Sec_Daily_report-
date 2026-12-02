@@ -17,3 +17,9 @@ __pycache__/
 
 # Scripts de session (analyse, publication, accès au jeton) : locaux, jamais dans main.
 .tmp/
+
+# Sorties d'un run local depuis le depot (en production, le dossier de donnees les recoit).
+rapport.html
+rapport.txt
+preview.html
+preview.txt

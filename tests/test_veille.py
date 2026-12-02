@@ -1224,3 +1224,65 @@ def test_la_ligne_des_sources_n_est_echappee_qu_une_fois():
     # En texte brut, le nom n'a aucune raison d'être échappé.
     assert veille.sources_line(stats) == (
         "Most critical sources: CERT & co (2) · Most prolific: A & B <blog> (3)")
+
+# --- H-2 : une copie du rapport envoye ------------------------------------------------
+
+
+def test_la_copie_du_rapport_envoye_est_gardee(tmp_path):
+    ecrits = veille.ecrire_copie_rapport("<html>x</html>", "texte", tmp_path)
+
+    assert [chemin.name for chemin in ecrits] == ["rapport.html", "rapport.txt"]
+    assert (tmp_path / "rapport.html").read_text(encoding="utf-8") == "<html>x</html>"
+    assert (tmp_path / "rapport.txt").read_text(encoding="utf-8") == "texte"
+
+
+def test_un_echec_d_ecriture_de_la_copie_ne_leve_pas(tmp_path, monkeypatch):
+    """L'envoi a eu lieu : une copie impossible est un avertissement, pas une panne."""
+    def refuse(*a, **k):
+        raise OSError("disque plein")
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+
+    assert veille.ecrire_copie_rapport("h", "t", tmp_path) == []
+
+class _FauxSMTP:
+    """Un SMTP qui accepte tout : le test regarde la copie, pas le reseau."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, *a, **k):
+        pass
+
+    def send_message(self, message):
+        pass
+
+
+def test_un_envoi_de_rapport_garde_sa_copie(tmp_path, monkeypatch):
+    monkeypatch.setattr(veille.smtplib, "SMTP_SSL", _FauxSMTP)
+    monkeypatch.setattr(veille, "SMTP_SECURITY", "ssl")
+    monkeypatch.chdir(tmp_path)
+
+    veille.send_email(("bot@example.com", "x", "dest@example.com"), "sujet",
+                      "<html>corps</html>", "texte", copie="rapport")
+
+    assert (tmp_path / "rapport.html").read_text(encoding="utf-8") == "<html>corps</html>"
+    assert (tmp_path / "rapport.txt").read_text(encoding="utf-8") == "texte"
+
+
+def test_un_envoi_sans_copie_n_ecrit_rien(tmp_path, monkeypatch):
+    """L'alerte n'est pas un rapport : elle ne doit pas ecraser la copie du rapport."""
+    monkeypatch.setattr(veille.smtplib, "SMTP_SSL", _FauxSMTP)
+    monkeypatch.setattr(veille, "SMTP_SECURITY", "ssl")
+    monkeypatch.chdir(tmp_path)
+
+    veille.send_email(("bot@example.com", "x", "dest@example.com"), "alerte",
+                      "<html>alerte</html>", "texte")
+
+    assert not (tmp_path / "rapport.html").exists()

@@ -4552,7 +4552,8 @@ def build_message(sender: str, recipient: str, subject: str,
     return msg
 
 
-def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_body: str) -> None:
+def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_body: str,
+               *, copie: str | None = None) -> None:
     sender, password, recipient = config
     msg = build_message(sender, recipient, subject, html_body, text_body)
 
@@ -4573,6 +4574,10 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
                     server.login(sender, password)
                     server.send_message(msg)
             log.info("E-mail sent successfully.")
+            if copie:
+                # H-2 : la copie de ce qui vient de partir, pour que « Ouvrir le rapport »
+                # ouvre quelque chose. Un échec d'écriture est déjà avalé par l'aide.
+                ecrire_copie_rapport(html_body, text_body, nom=copie)
             return
         except smtplib.SMTPAuthenticationError:
             log.error("SMTP authentication refused: check EMAIL_USER / EMAIL_PASSWORD "
@@ -4585,6 +4590,28 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
                 time.sleep(5 * attempt)
     if last_error is not None:
         raise last_error
+
+
+def ecrire_copie_rapport(html_report: str, text_report: str,
+                         dossier: str | Path = ".", nom: str = "rapport") -> list[Path]:
+    """Écrit une copie du rapport envoyé : `rapport.html` et `rapport.txt`.
+
+    L'application offrait « Ouvrir le rapport » alors qu'aucun rapport envoyé n'était gardé :
+    le bouton ouvrait l'aperçu du jour, ou rien du tout. Une copie du dernier envoi reste dans
+    le dossier de travail (celui où tourne le moteur). Un échec d'écriture est journalisé et ne
+    remet pas en cause l'envoi, qui a déjà eu lieu.
+    """
+    ecrits: list[Path] = []
+    dossier = Path(dossier)
+    for extension, corps in ((".html", html_report), (".txt", text_report)):
+        chemin = dossier / f"{nom}{extension}"
+        try:
+            chemin.write_text(corps, encoding="utf-8")
+        except OSError as exc:
+            log.warning("Copie du rapport non ecrite (%s) : %s", chemin, exc)
+            continue
+        ecrits.append(chemin)
+    return ecrits
 
 
 # --- Programme principal -----------------------------------------------------
@@ -5040,7 +5067,7 @@ def main() -> int:
                      PREVIEW_OUT, PREVIEW_OUT)
             return 0
 
-        send_email(config, subject, html_report, text_report)
+        send_email(config, subject, html_report, text_report, copie="rapport")
         meta_set(conn, META_DERNIERE_VEILLE, today)
 
         # On ne mémorise qu'APRÈS un envoi réussi : si l'envoi échoue, rien n'est perdu.

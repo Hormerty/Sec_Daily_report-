@@ -743,6 +743,18 @@ def test_chaque_source_a_un_poids():
     assert not manquants, f"sources sans poids : {manquants}"
 
 
+def _collecteurs_appeles(fonction) -> set[str]:
+    """Les `collect_*` réellement appelés dans le corps d'une fonction de collecte."""
+    import ast
+    import inspect
+    import textwrap
+
+    arbre = ast.parse(textwrap.dedent(inspect.getsource(fonction)))
+    return {noeud.func.id for noeud in ast.walk(arbre)
+            if isinstance(noeud, ast.Call) and isinstance(noeud.func, ast.Name)
+            and noeud.func.id.startswith("collect_")}
+
+
 def test_chaque_collecteur_api_est_declare_dans_le_total():
     """Huit collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
 
@@ -751,6 +763,8 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     Ce test est le garde-fou : ajouter un `collect_*` sans le classer ici echoue, et chaque
     source hors RSS doit aussi avoir son poids et son lien — les deux autres endroits ou une
     source s'oublie (CISA KEV n'avait pas de poids, six collecteurs n'avaient pas de lien).
+    Il verifie aussi les appels reels : une source declaree mais jamais appelee mentirait
+    dans l'autre sens.
     """
     collecteurs = {
         "collect_cisa_kev": veille.SOURCE_KEV,
@@ -773,6 +787,15 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     for nom in veille.EXTRA_SOURCE_NAMES:
         assert veille.SOURCE_WEIGHTS.get(nom) is not None, f"{nom} sans poids"
         assert veille.SOURCE_LINKS.get(nom), f"{nom} sans lien de source"
+
+    appeles = (_collecteurs_appeles(veille.main)
+               | _collecteurs_appeles(veille.main_alert))
+    appeles -= {"collect_rss", "collect_source"}          # le pool les appelle sans leur nom
+    manquants = set(collecteurs) - appeles
+    en_trop = appeles - set(collecteurs)
+    assert not manquants and not en_trop, (
+        f"declare mais non appele : {sorted(manquants)} ; "
+        f"appele mais non declare : {sorted(en_trop)}")
 
 
 def test_les_cert_nationaux_ajoutes_pesent_trois():

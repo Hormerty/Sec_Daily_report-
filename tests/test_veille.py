@@ -1495,6 +1495,29 @@ def test_decompresser_borne_refuse_une_bombe():
         veille.decompresser_borne(bombe, plafond=10_000)
 
 
+def test_le_csv_epss_tient_dans_son_propre_plafond():
+    """Le CSV quotidien d'EPSS decompresse a environ 12,7 Mo (mesure du 3 decembre 2026).
+
+    Le plafond general de 8 Mo vise une reponse hostile ; applique au fichier legitime, il
+    le rejetait et le moteur basculait sur l'API a chaque run, sans echouer pour autant.
+    """
+    import gzip
+
+    contenu = ("cve,epss,percentile\n" + "CVE-2026-0001,0.5,0.5\n" * 400_000).encode()
+    assert len(contenu) > 8_000_000         # le fichier depasse bien le plafond general
+    compresse = gzip.compress(contenu)
+
+    class Reponse(_ReponseMorceaux):
+        def raise_for_status(self):
+            pass
+
+    class Session:
+        def get(self, *arguments, **options):
+            return Reponse([compresse])
+
+    assert veille._load_epss_bulk(Session()) == {"CVE-2026-0001": 0.5}
+
+
 def test_un_champ_hibp_inattendu_ne_perd_pas_la_source():
     donnees = [
         {"Name": "Bonne", "AddedDate": "2026-11-20T00:00:00Z", "PwnCount": 1200,

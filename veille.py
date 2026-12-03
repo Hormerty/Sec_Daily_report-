@@ -118,6 +118,11 @@ TIMEOUT = 15
 #: Plafond d'une réponse HTTP : un flux hostile, ou un export qui grossit, ne doit pas faire
 #: monter le processus à plusieurs Go sans que la source fautive soit nommée.
 TAILLE_MAX_REPONSE = _env_int("TAILLE_MAX_REPONSE", 8_000_000, 100_000)
+#: Plafond de décompression du CSV quotidien d'EPSS. Il décompresse à environ 12,7 Mo (mesure
+#: du 3 décembre 2026 : 2,9 Mo compressés, 12 696 351 octets), donc le plafond général de
+#: 8 Mo rejetait le fichier légitime et renvoyait chaque run sur l'API. Le plafond reste
+#: borné : c'est une limite de sécurité, pas une absence de limite.
+TAILLE_MAX_EPSS = _env_int("TAILLE_MAX_EPSS", 32_000_000, 1_000_000)
 #: Budget des enrichissements, en secondes à partir du début du run. Les boucles d'enrichissement
 #: (CVSS, SSVC) s'arrêtent proprement au-delà, au lieu de laisser le planificateur tuer le
 #: processus au milieu d'un envoi (M-4 : 40 CVE x 15 s valaient 600 s à elles seules).
@@ -3839,7 +3844,7 @@ def _load_epss_bulk(session: requests.Session) -> dict[str, float]:
     try:
         r = session.get(EPSS_CSV_URL, timeout=60, stream=True)
         r.raise_for_status()
-        donnees = decompresser_borne(lire_borne(r))
+        donnees = decompresser_borne(lire_borne(r), plafond=TAILLE_MAX_EPSS)
         with io.TextIOWrapper(io.BytesIO(donnees), encoding="utf-8-sig",
                               newline="") as stream:
             rows = (line for line in stream if not line.startswith("#"))

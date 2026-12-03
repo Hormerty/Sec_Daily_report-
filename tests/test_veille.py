@@ -777,6 +777,18 @@ def test_le_glossaire_allemand_couvre_les_tournures_des_cert_et_de_la_presse():
     assert "exploit" not in veille.translate_title("Angreifer attackieren Exchange-Server", "de")
 
 
+def test_deux_sources_ne_partagent_pas_la_meme_url():
+    """Une URL declaree deux fois est recoltee deux fois : deux requetes, deux erreurs affichees.
+
+    C'est arrive a « SANS ISC Diary » et « SANS ISC », ajoutees a des moments differents : le
+    compte annoncait 131 sources pour 130 flux distincts, et une panne du flux s'affichait en
+    double dans le rapport.
+    """
+    urls = [source["url"] for source in veille.RSS_SOURCES]
+    doublons = sorted({url for url in urls if urls.count(url) > 1})
+    assert not doublons, f"URL declarees deux fois : {doublons}"
+
+
 def test_chaque_source_a_un_poids():
     """Une source absente de SOURCE_WEIGHTS pese 0 : elle sort plus bas sans un mot."""
     noms = {source["name"] for source in veille.RSS_SOURCES}

@@ -1661,8 +1661,6 @@ RSS_SOURCES = [
     {"name": "VulnCheck", "url": "https://www.vulncheck.com/feed/blog/atom.xml", "category": INTEL},
     {"name": "Google Security Blog", "url": "https://blog.google/innovation-and-ai/technology/safety-security/rss/", "category": INTEL},
     {"name": "VirusTotal Blog", "url": "https://blog.virustotal.com/feeds/posts/default", "category": INTEL},
-    # SANS ISC : journaux d'incidents tenus par des praticiens, souvent la première source d'un IOC.
-    {"name": "SANS ISC", "url": "https://isc.sans.edu/rssfeed.xml", "category": INTEL},
     # Mandiant a rejoint Google Cloud : mandiant.com redirige, le flux vit chez FeedBurner.
     {"name": "Mandiant (GTIG)", "url": "https://feeds.feedburner.com/threatintelligence/pvexyqv7v0v", "category": INTEL},
     {"name": "Kubernetes Blog", "url": "https://kubernetes.io/feed.xml", "category": INTEL},
@@ -1816,7 +1814,7 @@ SOURCE_WEIGHTS = {
     "Infosecurity Magazine": 1,
     "Google Project Zero": 3, "VulnCheck": 2, "Unit 42 (Palo Alto)": 3, "Securelist (Kaspersky)": 2,
     "Google Security Blog": 2, "VirusTotal Blog": 2,
-    "SANS ISC": 3, "Bitdefender Labs": 2, "Qualys": 2,
+    "Bitdefender Labs": 2, "Qualys": 2,
     "Mandiant (GTIG)": 3,
     "CISA ICS Advisories": 3, "Kubernetes Blog": 2, "Malwarebytes Labs": 2,
     "AWS Security Blog": 2, "Snyk": 2, "Cloudflare Blog": 2,

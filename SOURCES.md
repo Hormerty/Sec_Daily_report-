@@ -49,7 +49,7 @@ next person does not have to rediscover that a lookup table is not a feed.
 |---|---|---|---|
 | AT | CERT.at | `https://cert.at/cert-at.de.warnings.rss_2.0.xml` | German |
 | BE | CCB | `https://ccb.belgium.be/advisories.xml` | English |
-| BE | Safeonweb | `https://safeonweb.be/fr/rss.xml` | French |
+| BE | Safeonweb | `https://safeonweb.be/fr/rss` | French |
 | DE | BSI CERT-Bund | `https://wid.cert-bund.de/content/public/securityAdvisory/rss` | German |
 | ES | INCIBE-CERT | `https://www.incibe.es/en/incibe-cert/alerta-temprana/avisos/feed` | Spanish titles, English title inside the description |
 | EU | CERT-EU | `https://cert.europa.eu/publications/security-advisories-rss` | English |

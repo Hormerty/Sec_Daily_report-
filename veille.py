@@ -1584,7 +1584,10 @@ RSS_SOURCES = [
     {"name": "NCSC-FI", "url": "https://www.kyberturvallisuuskeskus.fi/feed/rss/en", "category": ALERTS, "country": "FI"},
     {"name": "JPCERT/CC", "url": "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf", "category": ALERTS},
     {"name": "CERT/CC", "url": "https://kb.cert.org/vuls/atomfeed/", "category": ALERTS},
-    {"name": "Safeonweb (Belgique)", "url": "https://safeonweb.be/fr/rss.xml", "category": ALERTS, "country": "BE", "translate": "fr"},
+    # /fr/rss.xml répond encore 200 mais reste figé au 26 août 2025 (six entrées mortes, deux
+    # langues mélangées) ; /fr/rss porte les dix dernières actualités. Un 200 ne prouve pas
+    # qu'un flux vit : audit_sortie voyait Safeonweb à 470 jours sans nouvel article.
+    {"name": "Safeonweb (Belgique)", "url": "https://safeonweb.be/fr/rss", "category": ALERTS, "country": "BE", "translate": "fr"},
     {"name": "CCB Belgique", "url": "https://ccb.belgium.be/advisories.xml", "category": ALERTS, "country": "BE"},
     {"name": "NCSC-NL", "url": "https://advisories.ncsc.nl/rss/advisories", "category": ALERTS, "country": "NL", "translate": "nl"},
     {"name": "CERT Polska", "url": "https://cert.pl/rss.xml", "category": ALERTS, "country": "PL", "translate": "pl"},

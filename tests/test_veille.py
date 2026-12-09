@@ -1978,10 +1978,26 @@ def test_discover_feed_survit_a_une_erreur_locale():
 def test_discover_feed_survit_a_une_oserror_sur_un_candidat():
     """Une OSError sur un candidat ne doit pas non plus sortir de la decouverte."""
 
+    class Page:
+        ok = True
+        url = "https://exemple.example/"
+        headers = {}
+        _content = b"<html><head></head><body></body></html>"
+
+        @property
+        def text(self):
+            return self._content.decode("utf-8", "replace")
+
+        def iter_content(self, chunk_size=1):
+            return iter([self._content])
+
+        def close(self):
+            pass
+
     class Session:
         def get(self, url, **k):
             if url == "https://exemple.example/":
-                return _ReponseFlux(b"<html><head></head><body></body></html>")
+                return Page()
             raise OSError("boom")
 
     assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None

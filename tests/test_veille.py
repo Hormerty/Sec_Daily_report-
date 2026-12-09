@@ -1091,6 +1091,26 @@ def test_un_flux_au_dela_du_plafond_est_refuse_avant_lecture():
     assert "trop volumineux" in erreur
 
 
+def test_fetch_cvss_ferme_une_reponse_403():
+    """Un 403 NVD sortait sans fermer la réponse streamée."""
+    fermees = []
+
+    class Reponse:
+        status_code = 403
+        headers = {}
+        text = "forbidden"
+
+        def close(self):
+            fermees.append(403)
+
+    class Session:
+        def get(self, *a, **k):
+            return Reponse()
+
+    assert veille.fetch_cvss(Session(), "CVE-2026-0001") == (None, True, None)
+    assert fermees == [403]
+
+
 def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
     """Un blog peut se taire deux mois sans etre en panne ; un avis, non."""
     from datetime import datetime, timedelta

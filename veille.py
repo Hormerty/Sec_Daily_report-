@@ -3987,13 +3987,16 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
         log.warning("NVD %s: %s", cve, exc)
         return None, False, None
     if r.status_code == 403:
+        r.close()
         log.warning("NVD 403 for %s: missing/invalid API key or access denied (%s)",
                     cve, r.text[:160])
         return None, True, None
     if r.status_code == 429:
+        r.close()
         log.warning("NVD: rate limit reached, stopping CVSS lookups for this run")
         return None, True, None
     if r.status_code != 200:
+        r.close()
         return None, False, None
     try:
         vulns = json.loads(_lire_borne_ferme(r)).get("vulnerabilities", [])

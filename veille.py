@@ -2520,6 +2520,27 @@ def _lire_borne_ferme(reponse, plafond: int | None = None) -> bytes:
         reponse.close()
 
 
+def _debut_borne(reponse, limite: int = 160) -> str:
+    """Premiers octets d'une réponse en flux, sans charger le corps, puis ferme.
+
+    `r.text` lit tout `content` avant la troncature : un 403 volumineux (proxy, TLS
+    inspecté, service hostile) chargeait le corps entier pour n'en garder que 160 octets.
+    """
+    morceaux: list[bytes] = []
+    taille = 0
+    try:
+        for morceau in reponse.iter_content(limite):
+            morceaux.append(morceau)
+            taille += len(morceau)
+            if taille >= limite:
+                break
+    except (requests.RequestException, OSError):
+        pass  # le motif est un confort : une lecture abimee ne change pas le verdict
+    finally:
+        reponse.close()
+    return b"".join(morceaux)[:limite].decode("utf-8", "replace")
+
+
 def _verifier(reponse) -> None:
     """`raise_for_status`, mais ferme la réponse en cas d'erreur HTTP.
 
@@ -2644,7 +2665,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
                 page = _reponse_bornee(reponse_page)
                 break
             reponse_page.close()
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, ValueError, OSError):
             continue
     if page is not None:
         try:
@@ -4005,10 +4026,10 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
         log.warning("NVD: redirection refusee pour %s (cle API non transmise)", cve)
         return None, False, None
     if r.status_code == 403:
-        # Lire le corps avant `close()` : apres fermeture, `r.text` vaut '' et le motif
-        # NVD disparait du message (constat de revue de 1.8.25).
-        motif = r.text[:160]
-        r.close()
+        # Lire un debut de corps avant `close()` : apres fermeture, `r.text` vaut '' et le
+        # motif NVD disparait (constat 1.8.25) ; le lire entier chargeait une reponse
+        # hostile (constat 1.8.26).
+        motif = _debut_borne(r)
         log.warning("NVD 403 for %s: missing/invalid API key or access denied (%s)",
                     cve, motif)
         return None, True, None

@@ -1099,7 +1099,9 @@ def test_fetch_cvss_ferme_une_reponse_403():
     class Reponse:
         status_code = 403
         headers = {}
-        text = "forbidden"
+
+        def iter_content(self, chunk_size=1):
+            return iter([b"forbidden"])
 
         def close(self):
             fermees.append(403)
@@ -1936,3 +1938,38 @@ def test_une_entite_externe_n_est_pas_resolue(tmp_path, monkeypatch):
 
     assert "SENTINELLE_XXE" not in repr(resultat)
     assert connexions == []
+
+
+def test_le_403_nvd_ne_lit_que_le_debut_du_corps(monkeypatch):
+    """`r.text` chargeait tout le corps pour n'en garder que 160 octets."""
+    monkeypatch.setattr(veille, "NVD_API_KEY", "")
+    lus = []
+
+    class Reponse(_ReponseRedirigee):
+        def iter_content(self, chunk_size=1):
+            for _ in range(100):
+                morceau = b"x" * chunk_size
+                lus.append(len(morceau))
+                yield morceau
+
+    reponse = Reponse(403, b"")
+
+    class Session:
+        def get(self, *a, **k):
+            return reponse
+
+    assert veille.fetch_cvss(Session(), "CVE-2026-0003") == (None, True, None)
+    assert sum(lus) <= 160
+    assert reponse.fermee
+
+
+def test_discover_feed_survit_a_une_erreur_locale():
+    """Une OSError sur la page d'accueil ne doit pas interrompre la decouverte."""
+
+    class Session:
+        def get(self, url, **k):
+            if url == "https://exemple.example/":
+                raise OSError("boom")
+            return _ReponseFlux(b"<rss version='2.0'><channel></channel></rss>")
+
+    assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None

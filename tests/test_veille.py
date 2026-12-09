@@ -6,6 +6,7 @@ be called directly by a small runner, so no fixture is required.
 import json
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -1807,3 +1808,131 @@ def test_les_articles_des_rubriques_comptent_comme_affiches():
     assert "https://example.com/0" in liens       # la liste plafonnee
     assert "https://example.com/2" in liens       # reinjecte par la rubrique pays
     assert "https://example.com/1" not in liens
+
+
+# --- Revue de decembre : cles API, redirections et lectures bornees -------------------------
+
+
+class _ReponseRedirigee:
+    """Reponse minimale, avec le comportement de requests apres close() : plus de corps."""
+
+    def __init__(self, code=302, corps=b"", entetes=None):
+        self.status_code = code
+        self.headers = dict(entetes or {"Location": "https://ailleurs.example/"})
+        self.content = corps
+        self.fermee = False
+
+    @property
+    def ok(self):
+        return self.status_code < 400
+
+    @property
+    def text(self):
+        return "" if self.fermee else self.content.decode("utf-8", "replace")
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size=1):
+        return iter([self.content] if self.content else [])
+
+    def close(self):
+        self.fermee = True
+
+
+def test_la_cle_nvd_ne_suit_pas_une_redirection(monkeypatch):
+    """`apiKey` n'est pas `Authorization` : requests ne le retire pas sur changement d'hote."""
+    monkeypatch.setattr(veille, "NVD_API_KEY", "cle-nvd-secrete")
+    appels = []
+
+    class Session:
+        def get(self, url, params=None, headers=None, timeout=None, stream=None,
+                allow_redirects=None):
+            appels.append({"headers": dict(headers or {}),
+                           "allow_redirects": allow_redirects})
+            return _ReponseRedirigee(302)
+
+    assert veille.fetch_cvss(Session(), "CVE-2026-0001") == (None, False, None)
+    assert len(appels) == 1
+    assert appels[0]["allow_redirects"] is False
+    assert appels[0]["headers"] == {"apiKey": "cle-nvd-secrete"}
+
+
+def test_la_cle_ransomware_ne_suit_pas_une_redirection(monkeypatch):
+    """Sur une redirection, le collecteur retombe sur l'API anonyme sans en-tete."""
+    monkeypatch.setattr(veille, "RANSOMWARE_API_KEY", "cle-ransom-secrete")
+    appels = []
+
+    class Session:
+        def get(self, url, timeout=None, headers=None, stream=None, allow_redirects=None):
+            appels.append({"url": url, "headers": dict(headers or {}),
+                           "allow_redirects": allow_redirects})
+            if len(appels) == 1:
+                return _ReponseRedirigee(302)
+            return _ReponseRedirigee(200, b"[]")
+
+    articles, erreur = veille.collect_ransomware_victims(
+        Session(), datetime.now(timezone.utc))
+
+    assert erreur is None and articles == []
+    assert len(appels) == 2
+    assert appels[0]["allow_redirects"] is False
+    assert appels[0]["headers"] == {"X-Api-Key": "cle-ransom-secrete"}
+    assert appels[1]["url"] == "https://api.ransomware.live/v2/recentvictims"
+    assert appels[1]["headers"] == {}
+
+
+def test_le_403_nvd_garde_son_motif_apres_fermeture(monkeypatch, caplog):
+    """Lire `r.text` apres close() rend '' : le motif NVD doit etre lu avant (revue 1.8.25)."""
+    monkeypatch.setattr(veille, "NVD_API_KEY", "")
+    reponse = _ReponseRedirigee(403, b"cle absente ou invalide")
+
+    class Session:
+        def get(self, *a, **k):
+            return reponse
+
+    with caplog.at_level("WARNING"):
+        assert veille.fetch_cvss(Session(), "CVE-2026-0002") == (None, True, None)
+
+    assert reponse.fermee
+    assert "cle absente ou invalide" in caplog.text
+
+
+def test_mirage_refuse_un_corps_trop_volumineux(monkeypatch):
+    monkeypatch.setattr(veille, "TAILLE_MAX_REPONSE", 16)
+
+    class Session:
+        def get(self, *a, **k):
+            return _ReponseRedirigee(200, b"x" * 64)
+
+    assert veille.fetch_mirage_stats(Session()) == {}
+
+
+def test_discover_feed_refuse_une_page_trop_volumineuse(monkeypatch):
+    monkeypatch.setattr(veille, "TAILLE_MAX_REPONSE", 16)
+
+    class Session:
+        def get(self, url, timeout=None, headers=None, stream=None):
+            return _ReponseRedirigee(200, b"y" * 64)
+
+    assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None
+
+
+def test_une_entite_externe_n_est_pas_resolue(tmp_path, monkeypatch):
+    """XXE : le parseur ne doit ni lire le fichier ni ouvrir de connexion."""
+    sentinelle = tmp_path / "secret.txt"
+    sentinelle.write_text("SENTINELLE_XXE", encoding="utf-8")
+    xml = (
+        f'<!DOCTYPE rss [<!ENTITY xxe SYSTEM "{sentinelle.as_uri()}">]>'
+        '<rss version="2.0"><channel><item><title>&xxe;</title>'
+        "</item></channel></rss>"
+    )
+    connexions = []
+    monkeypatch.setattr(socket, "create_connection",
+                        lambda *a, **k: connexions.append(a))
+
+    resultat = veille.feedparser.parse(xml.encode("utf-8"))
+
+    assert "SENTINELLE_XXE" not in repr(resultat)
+    assert connexions == []

@@ -814,8 +814,15 @@ print("Metasploit diff: OK")
 class _RepMirage:
     text = ("cve,name,kev,attempts,sources,first_seen,last_seen\n"
             "CVE-2017-9841,PHPUnit eval-stdin RCE,true,67314,235,2026-11-14,2026-11-20\n")
+    headers: dict = {}
 
     def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size=1):
+        return iter([self.text.encode("utf-8")])
+
+    def close(self):
         pass
 
 

@@ -273,7 +273,7 @@ not a source for a daily brief, and it would mean sending the user's dependency 
 third party. Left out, but worth remembering if the stack ever accepts a lockfile.
 
 What both do well is deduplicate per vulnerability and merge severity data. That is precisely
-what the engine already does across its 129 sources (120 RSS feeds and 9 API collectors), with
+what the engine already does across its 131 sources (122 RSS feeds and 9 API collectors), with
 the country provenance kept.
 
 **[CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5) <!-- statut: accepte -->: the official CVE List.**

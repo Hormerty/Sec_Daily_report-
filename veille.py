@@ -246,6 +246,10 @@ _FEED_ACCEPT = ("application/rss+xml, application/atom+xml, application/xml;q=0.
 # connexion) alors qu'ils acceptent un agent de lecteur de flux.
 FEED_READER_UA = "Nours_sec_bot/1.0 (+https://github.com/Hormerty/Sec_Daily_report-)"
 
+#: Un 429 ou une panne serveur ne se corrige pas en changeant d'agent : réessayer sous un autre
+#: nom multiplie les requêtes et aggrave le dépassement de quota. Ces codes remontent tels quels.
+_PAS_DE_REPLI = frozenset({429, 500, 502, 503, 504})
+
 # Empreinte IBM en Europe : chaque pays où IBM possède une entité ou un bureau.
 # Chaque entrée porte les mots-clés qui marquent un article, les liens de l'autorité
 # nationale (le CCB pour la Belgique) et un site de sécurité local fiable.
@@ -2530,8 +2534,29 @@ def _valeur_cvss(brut) -> float | None:
         return None
 
 
+def _reponse_bornee(reponse):
+    """Lit le corps sous le plafond, puis ferme la connexion.
+
+    Le corps borné est posé dans `_content` : les appelants continuent de lire `content` ou
+    `json()`, mais une réponse hostile ne peut plus être entièrement chargée avant le parsing.
+    Sans cela, `fetch_feed` téléchargeait tout avant `feedparser` : M-5 ne couvrait que les
+    exports JSON.
+    """
+    try:
+        reponse._content = lire_borne(reponse)
+        reponse._content_consumed = True
+    finally:
+        reponse.close()
+    return reponse
+
+
+def _json_borne(reponse):
+    """Corps JSON lu sous le plafond, puis fermé."""
+    return json.loads(_reponse_bornee(reponse)._content)
+
+
 def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
-    """Récupère un flux, avec une seconde tentative sous un agent de lecteur.
+    """Récupère un flux borné, avec une seconde tentative sous un agent de lecteur.
 
     L'en-tête Accept reste local à cet appel pour ne pas modifier les réponses JSON (NVD, KEV,
     GitHub). Certains sites refusent un client qui se déclare navigateur sans en être un : ils
@@ -2542,28 +2567,37 @@ def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
     d'un flux, cas où aucune exception n'est levée et où le repli ne se déclencherait pas.
     """
     if reader_only:
-        response = session.get(url, timeout=TIMEOUT,
+        response = session.get(url, timeout=TIMEOUT, stream=True,
                                headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
         response.raise_for_status()
-        return response
+        return _reponse_bornee(response)
+
+    def _essai(entetes):
+        reponse = session.get(url, timeout=TIMEOUT, stream=True, headers=entetes)
+        reponse.raise_for_status()
+        return _reponse_bornee(reponse)
+
     try:
-        response = session.get(url, timeout=TIMEOUT, headers={"Accept": _FEED_ACCEPT})
-        response.raise_for_status()
-        return response
+        return _essai({"Accept": _FEED_ACCEPT})
     except requests.RequestException as exc:
-        # Deux replis successifs : un agent de lecteur, puis aucune compression.
-        # Hackmageddon coupe la connexion quand on accepte gzip, et repond sans broncher quand
-        # on demande identity : le flux compresse est casse chez son hebergeur, pas chez nous.
-        for entetes in ({"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA},
-                        {"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA,
-                         "Accept-Encoding": "identity"}):
-            try:
-                response = session.get(url, timeout=TIMEOUT, headers=entetes)
-                response.raise_for_status()
-                return response
-            except requests.RequestException:
-                continue
-        raise exc
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        if code in _PAS_DE_REPLI:
+            raise
+        premiere = exc
+    # Deux replis successifs : un agent de lecteur, puis aucune compression.
+    # Hackmageddon coupe la connexion quand on accepte gzip, et repond sans broncher quand
+    # on demande identity : le flux compresse est casse chez son hebergeur, pas chez nous.
+    for entetes in ({"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA},
+                    {"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA,
+                     "Accept-Encoding": "identity"}):
+        try:
+            return _essai(entetes)
+        except requests.RequestException as exc:
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            if code in _PAS_DE_REPLI:
+                raise
+            continue
+    raise premiere
 
 
 FEED_GUESS_PATHS = ("/feed/", "/feed", "/rss", "/rss.xml", "/feed.xml", "/atom.xml",
@@ -2618,7 +2652,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
         try:
             reponse = fetch_feed(session, candidat)   # bénéficie du repli d'agent
             flux = feedparser.parse(reponse.content)
-        except (requests.RequestException, AttributeError):
+        except (requests.RequestException, ValueError, AttributeError):
             continue
         if len(flux.entries) >= 3:
             return candidat
@@ -2694,9 +2728,10 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
     """Retourne (articles, erreur_ou_None)."""
     try:
         response = fetch_feed(session, source["url"])
-    except requests.RequestException as exc:
+    except (requests.RequestException, ValueError) as exc:
         log.warning("%s: %s", source["name"], exc)
-        return [], f"{source['name']}: {_raison_courte(exc)}"
+        raison = "flux trop volumineux" if isinstance(exc, ValueError) else _raison_courte(exc)
+        return [], f"{source['name']}: {raison}"
 
     deplace = _redirect_target(source, response)
     if deplace:
@@ -2882,7 +2917,7 @@ def check_feeds(session: requests.Session | None = None) -> int:
                     break
             ok += 1
             print(f"OK   {source['name']:<32} {len(feed.entries):3d} entries  latest={latest or '?'}")
-        except (requests.RequestException, OSError) as exc:
+        except (requests.RequestException, ValueError, OSError) as exc:
             problems.append(source["name"])
             print(f"KO   {source['name']:<32} {exc}")
     print(f"\n{ok}/{len(RSS_SOURCES)} feeds OK; problems: {', '.join(problems) or 'none'}")
@@ -2981,14 +3016,15 @@ def collect_ransomware_victims(session: requests.Session, since: datetime):
         entetes = {"X-Api-Key": RANSOMWARE_API_KEY}
     try:
         with ipv4_only():
-            response = session.get(url, timeout=TIMEOUT, headers=entetes)
+            response = session.get(url, timeout=TIMEOUT, headers=entetes, stream=True)
             if response.status_code == 404 and entetes:
                 log.warning("%s: PRO endpoint unavailable, falling back to the free API",
                             SOURCE_RANSOMWARE_API)
+                response.close()
                 url = "https://api.ransomware.live/v2/recentvictims"
-                response = session.get(url, timeout=TIMEOUT, headers={})
+                response = session.get(url, timeout=TIMEOUT, headers={}, stream=True)
             response.raise_for_status()
-            victimes = response.json()
+            victimes = _json_borne(response)
         if not isinstance(victimes, list):
             raise ValueError("invalid payload")
     except (requests.RequestException, ValueError, AttributeError) as exc:
@@ -3073,10 +3109,10 @@ def collect_redhat(session: requests.Session, since: datetime):
     url = "https://access.redhat.com/hydra/rest/securitydata/cve.json"
     params = {"per_page": 500, "after": (since - timedelta(days=1)).strftime("%Y-%m-%d")}
     try:
-        response = session.get(url, params=params, timeout=TIMEOUT,
+        response = session.get(url, params=params, timeout=TIMEOUT, stream=True,
                                headers={"Accept": "application/json", "User-Agent": USER_AGENT})
         response.raise_for_status()
-        entrees = response.json()
+        entrees = _json_borne(response)
         if not isinstance(entrees, list):
             raise ValueError("invalid payload")
     except (requests.RequestException, ValueError, AttributeError) as exc:
@@ -3176,10 +3212,11 @@ def collect_gcp(session: requests.Session, since: datetime):
     du flux et paraîtrait fraîche tous les jours, y compris le jour où Google cesse de publier.
     """
     try:
-        reponse = session.get(GCP_FEED, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+        reponse = session.get(GCP_FEED, timeout=TIMEOUT, stream=True,
+                              headers={"User-Agent": USER_AGENT})
         reponse.raise_for_status()
-        flux = feedparser.parse(reponse.content)
-    except (requests.RequestException, AttributeError) as exc:
+        flux = feedparser.parse(_reponse_bornee(reponse).content)
+    except (requests.RequestException, ValueError, AttributeError) as exc:
         log.warning("%s: %s", SOURCE_GCP, exc)
         return [], f"{SOURCE_GCP}: {_raison_courte(exc)}"
     if not flux.entries:
@@ -3232,9 +3269,10 @@ def collect_hibp(session: requests.Session, since: datetime):
     """
     url = "https://haveibeenpwned.com/api/v3/breaches"
     try:
-        response = session.get(url, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+        response = session.get(url, timeout=TIMEOUT, stream=True,
+                               headers={"User-Agent": USER_AGENT})
         response.raise_for_status()
-        fuites = response.json()
+        fuites = _json_borne(response)
         if not isinstance(fuites, list):
             raise ValueError("invalid payload")
     except (requests.RequestException, ValueError, AttributeError) as exc:
@@ -3390,9 +3428,9 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
         url = (f"{NVD_URL}?keywordSearch={quote(editeur)}{exact}"
                f"&pubStartDate={fmt(debut)}&pubEndDate={fmt(fin)}&resultsPerPage=50")
         try:
-            response = session.get(url, timeout=30, headers=entetes)
+            response = session.get(url, timeout=30, headers=entetes, stream=True)
             response.raise_for_status()
-            data = response.json()
+            data = _json_borne(response)
         except (requests.RequestException, ValueError, AttributeError) as exc:
             erreurs.append(f"{editeur}: {exc}")
             continue
@@ -3699,9 +3737,9 @@ def enrich_with_mirage(groups: dict[str, list[Article]],
 def _github_advisories(session: requests.Session, url: str, parametres: dict,
                        entetes: dict) -> list:
     """Une page de l'API Advisory ; leve si le format n'est pas celui attendu."""
-    r = session.get(url, params=parametres, timeout=TIMEOUT, headers=entetes)
+    r = session.get(url, params=parametres, timeout=TIMEOUT, headers=entetes, stream=True)
     r.raise_for_status()
-    data = r.json()
+    data = _json_borne(r)
     if not isinstance(data, list):
         raise ValueError("unexpected format")
     return data
@@ -3881,9 +3919,9 @@ def fetch_epss(session: requests.Session, cves: list[str]) -> dict[str, float]:
     for i in range(0, len(cves), 50):
         batch = cves[i:i + 50]
         try:
-            r = session.get(f"{EPSS_URL}?cve={','.join(batch)}", timeout=20)
+            r = session.get(f"{EPSS_URL}?cve={','.join(batch)}", timeout=20, stream=True)
             r.raise_for_status()
-            for row in r.json().get("data", []):
+            for row in _json_borne(r).get("data", []):
                 try:
                     result[str(row["cve"]).upper()] = float(row["epss"])
                 except (KeyError, TypeError, ValueError):
@@ -4993,13 +5031,14 @@ def enrichir_ssvc(session: requests.Session, groups: dict[str, list[Article]],
         if not url:
             continue
         try:
-            reponse = session.get(url, timeout=TIMEOUT)
+            reponse = session.get(url, timeout=TIMEOUT, stream=True)
             if reponse.status_code == 404:
+                reponse.close()
                 cache[cve] = {}          # le CISA ne s'est pas prononcé : inutile d'insister
                 ajouts += 1
                 continue
             reponse.raise_for_status()
-            options = _ssvc_du_document(reponse.json())
+            options = _ssvc_du_document(_json_borne(reponse))
         except (requests.RequestException, ValueError, AttributeError) as exc:
             log.debug("SSVC %s : %s", cve, exc)
             continue

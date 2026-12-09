@@ -137,8 +137,15 @@ print("Stack watch (produit vs incident): OK")
 # --- Collecte RSS avec un flux factice --------------------------------------
 class ReponseFactice:
     content = b"<rss></rss>"
+    headers = {}
 
     def raise_for_status(self):
+        return None
+
+    def iter_content(self, chunk_size=1):
+        return iter([self.content])
+
+    def close(self):
         return None
 
 
@@ -193,6 +200,8 @@ print("Country tagging from source: OK")
 
 # --- GitHub Advisory (API) factice ------------------------------------------
 class ReponseGitHub:
+    headers = {}
+
     def raise_for_status(self):
         return None
 
@@ -206,6 +215,13 @@ class ReponseGitHub:
             "published_at": "2026-10-25T10:00:00Z",
             "cvss": {"score": 9.8},
         }]
+
+    def iter_content(self, chunk_size=1):
+        import json as _json
+        return iter([_json.dumps(self.json()).encode("utf-8")])
+
+    def close(self):
+        return None
 
 
 class SessionGitHub:
@@ -684,15 +700,23 @@ _capture = {}
 
 
 class _RepAdvisory:
+    headers = {}
+
     def raise_for_status(self):
         pass
 
     def json(self):
         return []
 
+    def iter_content(self, chunk_size=1):
+        return iter([b"[]"])
+
+    def close(self):
+        return None
+
 
 class _SessAdvisory:
-    def get(self, url, params=None, timeout=None, headers=None):
+    def get(self, url, params=None, timeout=None, headers=None, stream=None):
         _capture["h"] = headers or {}
         return _RepAdvisory()
 
@@ -793,7 +817,7 @@ class _RepMirage:
 
 
 class _SessMirage:
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None, stream=None):
         return _RepMirage()
 
 
@@ -871,6 +895,8 @@ _FLUX_MIN = (b'<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
 
 
 class _RepDecouv:
+    headers = {}
+
     def __init__(self, url, text="", content=b"", ok=True):
         self.url = url
         self.text = text
@@ -881,12 +907,18 @@ class _RepDecouv:
         if not self.ok:
             raise v.requests.RequestException("404")
 
+    def iter_content(self, chunk_size=1):
+        return iter([self.content])
+
+    def close(self):
+        return None
+
 
 class _SessDecouv:
     def __init__(self, avec_flux=True):
         self.avec_flux = avec_flux
 
-    def get(self, url, timeout=None, headers=None):
+    def get(self, url, timeout=None, headers=None, stream=None):
         if url.rstrip("/") == "https://exemple.fr":
             return _RepDecouv(url, text='<link rel="alternate" type="application/rss+xml" '
                                         'href="/nouveau/feed.xml">')
@@ -998,9 +1030,16 @@ class _FluxSansTitre:
 class _RepMasto:
     content = b""
     url = "https://mastodon.social/tags/infosec.rss"
+    headers = {}
 
     def raise_for_status(self):
         pass
+
+    def iter_content(self, chunk_size=1):
+        return iter([self.content])
+
+    def close(self):
+        return None
 
 
 class _SessMasto:
@@ -1101,13 +1140,20 @@ class _FluxSimule:
 class _RepSimule:
     url = "https://x/feed"
     content = b""
+    headers = {}
 
     def raise_for_status(self):
         pass
 
+    def iter_content(self, chunk_size=1):
+        return iter([self.content])
+
+    def close(self):
+        return None
+
 
 class _SessSimule:
-    def get(self, url, timeout=None, headers=None):
+    def get(self, url, timeout=None, headers=None, stream=None):
         return _RepSimule()
 
 
@@ -1224,6 +1270,8 @@ print("Fresh marker: OK")
 # Schneier, NVISO et Hackmageddon repondent 403 ou coupent la connexion quand le client se
 # declare navigateur sans en etre un : la seconde tentative doit porter l'agent honnete.
 class _RepFlux:
+    headers = {}
+
     def __init__(self, ok):
         self.ok = ok
 
@@ -1231,12 +1279,18 @@ class _RepFlux:
         if not self.ok:
             raise v.requests.RequestException("403")
 
+    def iter_content(self, chunk_size=1):
+        return iter([b""])
+
+    def close(self):
+        return None
+
 
 class _SessFlux:
     def __init__(self):
         self.appels = []
 
-    def get(self, url, timeout=None, headers=None):
+    def get(self, url, timeout=None, headers=None, stream=None):
         heads = headers or {}
         self.appels.append(heads)
         # Seule la requete portant un User-Agent explicite reussit.

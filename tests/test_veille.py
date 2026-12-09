@@ -1022,6 +1022,47 @@ def test_fetch_feed_ne_replie_pas_sur_un_429():
     assert len(appels) == 1, "un 429 ne doit pas declencher les replis d'agent"
 
 
+def test_une_reponse_en_erreur_est_fermee():
+    """Avec `stream=True`, une réponse dont on ne lit pas le corps garde sa connexion.
+
+    Le chemin nominal du repli 403 en laissait une par tentative : le 403 n'était jamais
+    fermé, et un 429 relancé non plus.
+    """
+    fermees = []
+
+    class Reponse:
+        def __init__(self, code):
+            self.status_code = code
+            self.headers = {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise veille.requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+        def iter_content(self, chunk_size=1):
+            return iter([b""])
+
+        @property
+        def content(self):
+            return getattr(self, "_content", b"")
+
+        def close(self):
+            fermees.append(self.status_code)
+
+    class Session:
+        def __init__(self):
+            self.appels = 0
+
+        def get(self, url, timeout=None, headers=None, stream=None):
+            self.appels += 1
+            return Reponse(403 if self.appels == 1 else 200)
+
+    reponse = veille.fetch_feed(Session(), "https://exemple.test/feed/")
+
+    assert reponse.content == b""
+    assert fermees == [403, 200]
+
+
 def test_un_flux_au_dela_du_plafond_est_refuse_avant_lecture():
     """Un flux hostile ne doit pas etre charge entierement avant le parsing."""
     source = {"name": "Flux enorme", "url": "https://exemple.test/feed/", "category": veille.INTEL}
@@ -1578,6 +1619,9 @@ class _ReponseMorceaux:
 
     def iter_content(self, chunk_size=1):
         return iter(self._morceaux)
+
+    def close(self):
+        return None
 
 
 class _ReponseJSON:

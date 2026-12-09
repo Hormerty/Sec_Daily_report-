@@ -2512,6 +2512,27 @@ def lire_borne(reponse, plafond: int | None = None) -> bytes:
     return b"".join(morceaux)
 
 
+def _lire_borne_ferme(reponse, plafond: int | None = None) -> bytes:
+    """`lire_borne`, puis ferme la réponse — même quand le plafond est dépassé."""
+    try:
+        return lire_borne(reponse, plafond)
+    finally:
+        reponse.close()
+
+
+def _verifier(reponse) -> None:
+    """`raise_for_status`, mais ferme la réponse en cas d'erreur HTTP.
+
+    Avec `stream=True`, une réponse dont on ne lit pas le corps garde sa connexion : le
+    chemin nominal du repli 403 en laissait une par tentative, et chaque 429/5xx aussi.
+    """
+    try:
+        reponse.raise_for_status()
+    except BaseException:
+        reponse.close()
+        raise
+
+
 def decompresser_borne(donnees: bytes, plafond: int | None = None) -> bytes:
     """Décompression gzip bornée : un fichier piégé peut rendre plusieurs Go."""
     plafond = TAILLE_MAX_REPONSE if plafond is None else plafond
@@ -2542,11 +2563,8 @@ def _reponse_bornee(reponse):
     Sans cela, `fetch_feed` téléchargeait tout avant `feedparser` : M-5 ne couvrait que les
     exports JSON.
     """
-    try:
-        reponse._content = lire_borne(reponse)
-        reponse._content_consumed = True
-    finally:
-        reponse.close()
+    reponse._content = _lire_borne_ferme(reponse)
+    reponse._content_consumed = True
     return reponse
 
 
@@ -2569,12 +2587,12 @@ def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
     if reader_only:
         response = session.get(url, timeout=TIMEOUT, stream=True,
                                headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
-        response.raise_for_status()
+        _verifier(response)
         return _reponse_bornee(response)
 
     def _essai(entetes):
         reponse = session.get(url, timeout=TIMEOUT, stream=True, headers=entetes)
-        reponse.raise_for_status()
+        _verifier(reponse)
         return _reponse_bornee(reponse)
 
     try:
@@ -3023,7 +3041,7 @@ def collect_ransomware_victims(session: requests.Session, since: datetime):
                 response.close()
                 url = "https://api.ransomware.live/v2/recentvictims"
                 response = session.get(url, timeout=TIMEOUT, headers={}, stream=True)
-            response.raise_for_status()
+            _verifier(response)
             victimes = _json_borne(response)
         if not isinstance(victimes, list):
             raise ValueError("invalid payload")
@@ -3111,7 +3129,7 @@ def collect_redhat(session: requests.Session, since: datetime):
     try:
         response = session.get(url, params=params, timeout=TIMEOUT, stream=True,
                                headers={"Accept": "application/json", "User-Agent": USER_AGENT})
-        response.raise_for_status()
+        _verifier(response)
         entrees = _json_borne(response)
         if not isinstance(entrees, list):
             raise ValueError("invalid payload")
@@ -3214,7 +3232,7 @@ def collect_gcp(session: requests.Session, since: datetime):
     try:
         reponse = session.get(GCP_FEED, timeout=TIMEOUT, stream=True,
                               headers={"User-Agent": USER_AGENT})
-        reponse.raise_for_status()
+        _verifier(reponse)
         flux = feedparser.parse(_reponse_bornee(reponse).content)
     except (requests.RequestException, ValueError, AttributeError) as exc:
         log.warning("%s: %s", SOURCE_GCP, exc)
@@ -3271,7 +3289,7 @@ def collect_hibp(session: requests.Session, since: datetime):
     try:
         response = session.get(url, timeout=TIMEOUT, stream=True,
                                headers={"User-Agent": USER_AGENT})
-        response.raise_for_status()
+        _verifier(response)
         fuites = _json_borne(response)
         if not isinstance(fuites, list):
             raise ValueError("invalid payload")
@@ -3337,8 +3355,8 @@ def collect_euvd(session: requests.Session, since: datetime):
     try:
         response = session.get(url, timeout=TIMEOUT,
                                headers={"Accept": "application/json"}, stream=True)
-        response.raise_for_status()
-        entrees = json.loads(lire_borne(response))
+        _verifier(response)
+        entrees = json.loads(_lire_borne_ferme(response))
         if isinstance(entrees, dict):
             entrees = entrees.get("items") or entrees.get("data") or []
         if not isinstance(entrees, list):
@@ -3429,7 +3447,7 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
                f"&pubStartDate={fmt(debut)}&pubEndDate={fmt(fin)}&resultsPerPage=50")
         try:
             response = session.get(url, timeout=30, headers=entetes, stream=True)
-            response.raise_for_status()
+            _verifier(response)
             data = _json_borne(response)
         except (requests.RequestException, ValueError, AttributeError) as exc:
             erreurs.append(f"{editeur}: {exc}")
@@ -3525,8 +3543,8 @@ def collect_cisa_kev(session: requests.Session, seen: set[str]):
     url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     try:
         response = session.get(url, timeout=TIMEOUT, stream=True)
-        response.raise_for_status()
-        data = json.loads(lire_borne(response))
+        _verifier(response)
+        data = json.loads(_lire_borne_ferme(response))
         vulns = data.get("vulnerabilities", []) if isinstance(data, dict) else []
         if not isinstance(vulns, list):
             raise ValueError("invalid vulnerabilities field")
@@ -3633,8 +3651,8 @@ def collect_metasploit_cves(session: requests.Session):
     """
     try:
         response = session.get(METASPLOIT_URL, timeout=TIMEOUT, stream=True)
-        response.raise_for_status()
-        texte = lire_borne(response).decode("utf-8", "replace")
+        _verifier(response)
+        texte = _lire_borne_ferme(response).decode("utf-8", "replace")
     except requests.RequestException as exc:
         log.warning("%s: %s", SOURCE_METASPLOIT, exc)
         return [], f"{SOURCE_METASPLOIT}: {exc}"
@@ -3685,7 +3703,7 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     """
     try:
         response = session.get(MIRAGE_URL, timeout=20)
-        response.raise_for_status()
+        _verifier(response)
         lignes = response.text.splitlines()
     except requests.RequestException as exc:
         log.warning("Mirage feed: %s", exc)
@@ -3738,7 +3756,7 @@ def _github_advisories(session: requests.Session, url: str, parametres: dict,
                        entetes: dict) -> list:
     """Une page de l'API Advisory ; leve si le format n'est pas celui attendu."""
     r = session.get(url, params=parametres, timeout=TIMEOUT, headers=entetes, stream=True)
-    r.raise_for_status()
+    _verifier(r)
     data = _json_borne(r)
     if not isinstance(data, list):
         raise ValueError("unexpected format")
@@ -3885,8 +3903,8 @@ def _load_epss_bulk(session: requests.Session) -> dict[str, float]:
     """Télécharge le CSV quotidien EPSS (une requête, tous les scores)."""
     try:
         r = session.get(EPSS_CSV_URL, timeout=60, stream=True)
-        r.raise_for_status()
-        donnees = decompresser_borne(lire_borne(r), plafond=TAILLE_MAX_EPSS)
+        _verifier(r)
+        donnees = decompresser_borne(_lire_borne_ferme(r), plafond=TAILLE_MAX_EPSS)
         with io.TextIOWrapper(io.BytesIO(donnees), encoding="utf-8-sig",
                               newline="") as stream:
             rows = (line for line in stream if not line.startswith("#"))
@@ -3920,7 +3938,7 @@ def fetch_epss(session: requests.Session, cves: list[str]) -> dict[str, float]:
         batch = cves[i:i + 50]
         try:
             r = session.get(f"{EPSS_URL}?cve={','.join(batch)}", timeout=20, stream=True)
-            r.raise_for_status()
+            _verifier(r)
             for row in _json_borne(r).get("data", []):
                 try:
                     result[str(row["cve"]).upper()] = float(row["epss"])
@@ -3978,7 +3996,7 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
     if r.status_code != 200:
         return None, False, None
     try:
-        vulns = json.loads(lire_borne(r)).get("vulnerabilities", [])
+        vulns = json.loads(_lire_borne_ferme(r)).get("vulnerabilities", [])
     except (ValueError, AttributeError):
         return None, False, None
     if not vulns:
@@ -5037,7 +5055,7 @@ def enrichir_ssvc(session: requests.Session, groups: dict[str, list[Article]],
                 cache[cve] = {}          # le CISA ne s'est pas prononcé : inutile d'insister
                 ajouts += 1
                 continue
-            reponse.raise_for_status()
+            _verifier(reponse)
             options = _ssvc_du_document(_json_borne(reponse))
         except (requests.RequestException, ValueError, AttributeError) as exc:
             log.debug("SSVC %s : %s", cve, exc)
@@ -5447,7 +5465,7 @@ def poster_alertes(texte: str) -> int:
             # « Alerte publiee » alors que rien n'etait parti. Pour un canal d'alerte, c'est
             # le pire des messages.
             try:
-                reponse.raise_for_status()
+                _verifier(reponse)
             except requests.HTTPError:
                 log.warning("Alerte %s refusee : HTTP %s", genre, reponse.status_code)
                 continue

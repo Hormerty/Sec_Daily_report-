@@ -787,6 +787,9 @@ with tempfile.TemporaryDirectory() as _dossier_ms:
         def raise_for_status(self):
             pass
 
+        def close(self):
+            return None
+
     class _SessMs:
         def get(self, url, timeout=None, **kwargs):
             return _RepMs()

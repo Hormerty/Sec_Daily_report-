@@ -2638,11 +2638,13 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
     for entetes in ({"Accept": "text/html,*/*;q=0.8"},
                     {"Accept": "text/html,*/*;q=0.8", "User-Agent": FEED_READER_UA}):
         try:
-            reponse_page = session.get(base + "/", timeout=15, headers=entetes)
+            reponse_page = session.get(base + "/", timeout=15, headers=entetes,
+                                       stream=True)
             if reponse_page.ok:
-                page = reponse_page
+                page = _reponse_bornee(reponse_page)
                 break
-        except requests.RequestException:
+            reponse_page.close()
+        except (requests.RequestException, ValueError):
             continue
     if page is not None:
         try:
@@ -3034,10 +3036,15 @@ def collect_ransomware_victims(session: requests.Session, since: datetime):
         entetes = {"X-Api-Key": RANSOMWARE_API_KEY}
     try:
         with ipv4_only():
-            response = session.get(url, timeout=TIMEOUT, headers=entetes, stream=True)
-            if response.status_code == 404 and entetes:
-                log.warning("%s: PRO endpoint unavailable, falling back to the free API",
-                            SOURCE_RANSOMWARE_API)
+            # Une cle dans les en-tetes ne doit pas suivre une redirection : requests ne
+            # retire que `Authorization`, jamais `X-Api-Key`. Sans cle, la redirection reste
+            # suivie normalement, car l'API anonyme peut en poser une.
+            response = session.get(url, timeout=TIMEOUT, headers=entetes, stream=True,
+                                   allow_redirects=not entetes)
+            if entetes and (response.status_code == 404
+                            or 300 <= response.status_code < 400):
+                log.warning("%s: PRO endpoint indisponible (HTTP %s), repli anonyme",
+                            SOURCE_RANSOMWARE_API, response.status_code)
                 response.close()
                 url = "https://api.ransomware.live/v2/recentvictims"
                 response = session.get(url, timeout=TIMEOUT, headers={}, stream=True)
@@ -3446,7 +3453,13 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
         url = (f"{NVD_URL}?keywordSearch={quote(editeur)}{exact}"
                f"&pubStartDate={fmt(debut)}&pubEndDate={fmt(fin)}&resultsPerPage=50")
         try:
-            response = session.get(url, timeout=30, headers=entetes, stream=True)
+            # Meme regle que pour Ransomware.live : la cle NVD ne suit pas une redirection.
+            response = session.get(url, timeout=30, headers=entetes, stream=True,
+                                   allow_redirects=not entetes)
+            if entetes and 300 <= response.status_code < 400:
+                response.close()
+                erreurs.append(f"{editeur}: redirection refusee (cle API non transmise)")
+                continue
             _verifier(response)
             data = _json_borne(response)
         except (requests.RequestException, ValueError, AttributeError) as exc:
@@ -3702,10 +3715,10 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     d'échec, sans jamais faire tomber la collecte.
     """
     try:
-        response = session.get(MIRAGE_URL, timeout=20)
+        response = session.get(MIRAGE_URL, timeout=20, stream=True)
         _verifier(response)
-        lignes = response.text.splitlines()
-    except requests.RequestException as exc:
+        lignes = _lire_borne_ferme(response).decode("utf-8", "replace").splitlines()
+    except (requests.RequestException, ValueError, OSError) as exc:
         log.warning("Mirage feed: %s", exc)
         return {}
 
@@ -3982,14 +3995,22 @@ def fetch_cvss(session: requests.Session, cve: str) -> tuple[float | None, bool,
     """Retourne (score, limite_de_debit_atteinte, produit_ou_None)."""
     headers = {"apiKey": NVD_API_KEY} if NVD_API_KEY else {}
     try:
-        r = session.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=20, stream=True)
+        r = session.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=20,
+                        stream=True, allow_redirects=not headers)
     except requests.RequestException as exc:
         log.warning("NVD %s: %s", cve, exc)
         return None, False, None
+    if headers and 300 <= r.status_code < 400:
+        r.close()
+        log.warning("NVD: redirection refusee pour %s (cle API non transmise)", cve)
+        return None, False, None
     if r.status_code == 403:
+        # Lire le corps avant `close()` : apres fermeture, `r.text` vaut '' et le motif
+        # NVD disparait du message (constat de revue de 1.8.25).
+        motif = r.text[:160]
         r.close()
         log.warning("NVD 403 for %s: missing/invalid API key or access denied (%s)",
-                    cve, r.text[:160])
+                    cve, motif)
         return None, True, None
     if r.status_code == 429:
         r.close()

@@ -1973,3 +1973,15 @@ def test_discover_feed_survit_a_une_erreur_locale():
             return _ReponseFlux(b"<rss version='2.0'><channel></channel></rss>")
 
     assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None
+
+
+def test_discover_feed_survit_a_une_oserror_sur_un_candidat():
+    """Une OSError sur un candidat ne doit pas non plus sortir de la decouverte."""
+
+    class Session:
+        def get(self, url, **k):
+            if url == "https://exemple.example/":
+                return _ReponseFlux(b"<html><head></head><body></body></html>")
+            raise OSError("boom")
+
+    assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None

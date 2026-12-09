@@ -2693,7 +2693,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
         try:
             reponse = fetch_feed(session, candidat)   # bénéficie du repli d'agent
             flux = feedparser.parse(reponse.content)
-        except (requests.RequestException, ValueError, AttributeError):
+        except (requests.RequestException, ValueError, AttributeError, OSError):
             continue
         if len(flux.entries) >= 3:
             return candidat

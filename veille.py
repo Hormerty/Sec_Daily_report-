@@ -1681,6 +1681,11 @@ RSS_SOURCES = [
     {"name": "Rapid7", "url": "https://www.rapid7.com/rss.xml", "category": INTEL},
     {"name": "Proofpoint", "url": "https://www.proofpoint.com/us/threat-insight-blog.xml", "category": INTEL},
     {"name": "Group-IB", "url": "https://www.group-ib.com/feed/blogfeed/", "category": INTEL},
+    # Deux éditeurs absents de la liste : X-Force (IBM) et AhnLab/ASEC. Le flux IBM est le
+    # sous-flux « Threat Intelligence » de security.com (/221), celui que la page déclare ;
+    # /rss/v1/blogs/rss.xml sans suffixe couvre tout le blog, publicité comprise.
+    {"name": "IBM Security", "url": "https://www.security.com/rss/v1/blogs/rss.xml/221", "category": INTEL},
+    {"name": "ASEC (AhnLab)", "url": "https://asec.ahnlab.com/en/feed/", "category": INTEL},
     {"name": "Wiz", "url": "https://www.wiz.io/feed/rss.xml", "category": INTEL},
     {"name": "ReversingLabs", "url": "https://www.reversinglabs.com/blog/rss.xml", "category": INTEL},
     {"name": "watchTowr Labs", "url": "https://labs.watchtowr.com/rss/", "category": INTEL},
@@ -1821,7 +1826,8 @@ SOURCE_WEIGHTS = {
     "WeLiveSecurity (ESET)": 2, "Cisco Talos": 3, "Microsoft Security": 2,
     "The DFIR Report": 3, "SentinelOne Labs": 2,
     "Check Point Research": 3, "Rapid7": 2, "Proofpoint": 3,
-    "Group-IB": 3, "Wiz": 2, "ReversingLabs": 2, "watchTowr Labs": 3,
+    "Group-IB": 3, "IBM Security": 3, "ASEC (AhnLab)": 2,
+    "Wiz": 2, "ReversingLabs": 2, "watchTowr Labs": 3,
     "Google Cloud Threat Intelligence": 3, "CrowdStrike": 2, "Volexity": 3,
     "NVISO Labs": 2, "PortSwigger Research": 1, "Hackmageddon": 1,
     "Elastic Security Labs": 2, "Sekoia": 2, "Recorded Future": 2,

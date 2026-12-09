@@ -838,7 +838,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
     assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
-    # Les trois structures doivent décrire le même ensemble : 122 flux + 9 collecteurs.
+    # Les trois structures doivent décrire le même ensemble : 120 flux + 9 collecteurs.
     # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
     rss = {source["name"] for source in veille.RSS_SOURCES}
     declarees = rss | set(veille.EXTRA_SOURCE_NAMES)
@@ -1025,6 +1025,35 @@ def test_le_bandeau_silencieux_lit_la_fraicheur_des_flux(tmp_path):
     muettes = veille.silent_sources(base, datetime(2026, 11, 27))
 
     assert "CERT-FR" not in dict(muettes)
+
+
+def test_la_date_du_dernier_article_avance_a_chaque_run(tmp_path):
+    """`dernier_article` etait ecrit a l'insertion mais jamais mis a jour.
+
+    Consequence : le panneau « Sources » (`--check-feeds`) affichait des dizaines de sources
+    muettes depuis quinze jours alors que leurs flux publiaient tous les jours — la date
+    restait celle de la premiere insertion, en novembre.
+    """
+    base = sqlite3.connect(tmp_path / "sources.db")
+    base.execute(
+        "CREATE TABLE sources (nom TEXT PRIMARY KEY, url TEXT, categorie TEXT, poids INTEGER,"
+        " dernier_ok TEXT, dernier_article TEXT, erreurs_consecutives INTEGER DEFAULT 0,"
+        " type_erreur TEXT, derniere_erreur TEXT, total_articles INTEGER DEFAULT 0,"
+        " candidat TEXT)")
+    veille.SOURCE_FRAICHEUR.clear()
+    try:
+        veille.SOURCE_FRAICHEUR["The Hacker News"] = "2026-11-23"
+        veille.record_source_results(base, {"The Hacker News": (True, None, 1)})
+        veille.SOURCE_FRAICHEUR["The Hacker News"] = "2026-12-08"
+        veille.record_source_results(base, {"The Hacker News": (True, None, 2)})
+        date = base.execute(
+            "SELECT dernier_article FROM sources WHERE nom = ?",
+            ("The Hacker News",)).fetchone()[0]
+    finally:
+        veille.SOURCE_FRAICHEUR.clear()
+
+    assert date.startswith("2026-12-08"), date
+
 
 def test_un_lien_javascript_n_entre_pas_dans_le_rapport():
     """Le rapport s'ouvre dans un navigateur : un href `javascript:` y executerait du script.

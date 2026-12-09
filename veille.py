@@ -1698,7 +1698,6 @@ RSS_SOURCES = [
     {"name": "CrowdStrike", "url": "https://www.crowdstrike.com/en-us/blog/feed", "category": INTEL},
     {"name": "Volexity", "url": "https://www.volexity.com/feed/", "category": INTEL},
     {"name": "NVISO Labs", "url": "https://blog.nviso.eu/feed/", "category": INTEL, "country": "BE"},
-    {"name": "Horizon3.ai", "url": "https://www.horizon3.ai/feed/", "category": INTEL},
     {"name": "PortSwigger Research", "url": "https://portswigger.net/research/rss", "category": INTEL},
     {"name": "Hackmageddon", "url": "https://www.hackmageddon.com/feed/", "category": INTEL},
     # Blogs & OSINT
@@ -1824,7 +1823,7 @@ SOURCE_WEIGHTS = {
     "Check Point Research": 3, "Rapid7": 2, "Proofpoint": 3,
     "Group-IB": 3, "Wiz": 2, "ReversingLabs": 2, "watchTowr Labs": 3,
     "Google Cloud Threat Intelligence": 3, "CrowdStrike": 2, "Volexity": 3,
-    "NVISO Labs": 2, "Horizon3.ai": 2, "PortSwigger Research": 1, "Hackmageddon": 1,
+    "NVISO Labs": 2, "PortSwigger Research": 1, "Hackmageddon": 1,
     "Elastic Security Labs": 2, "Sekoia": 2, "Recorded Future": 2,
     "Red Canary": 2, "GreyNoise": 2, "Citizen Lab": 2,
     "Zataz": 1, 
@@ -1996,7 +1995,8 @@ def record_source_results(conn: sqlite3.Connection | None,
                     " VALUES (?,?,?,?,?,?,0,?,?,?)"
                     " ON CONFLICT(nom) DO UPDATE SET url=excluded.url,"
                     " categorie=excluded.categorie, poids=excluded.poids,"
-                    " dernier_ok=excluded.dernier_ok, erreurs_consecutives=0,"
+                    " dernier_ok=excluded.dernier_ok,"
+                    " dernier_article=excluded.dernier_article, erreurs_consecutives=0,"
                     " type_erreur=excluded.type_erreur, derniere_erreur=excluded.derniere_erreur,"
                     " total_articles=excluded.total_articles",
                     (nom, url, categorie, poids, maintenant,

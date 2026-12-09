@@ -753,6 +753,24 @@ def test_les_sources_ajoutees_le_30_novembre_sont_declarees():
         "fr") == "Multiple vulnerabilities in Moxa AIG-302 Series (16 October 2026)"
 
 
+def test_le_flux_safeonweb_est_le_chemin_vivant_pas_l_ancien_xml():
+    """Le 9 décembre 2026, Safeonweb était à 470 jours sans nouvel article dans `audit_sortie`.
+
+    Le site publiait pourtant la veille : `/fr/rss.xml` répond encore 200 mais reste figé au
+    26 août 2025, six entrées mortes en deux langues ; `/fr/rss` sert les dix dernières
+    actualités, la plus récente datant du 8 décembre 2026. Un 200 ne prouve pas qu'un flux vit,
+    et le test fige le chemin, pas le contenu : si le site déménage encore, il doit échouer
+    pour forcer une mesure, comme il l'aurait fait ici.
+    """
+    source = next(s for s in veille.RSS_SOURCES if s["name"] == "Safeonweb (Belgique)")
+    assert source["url"] == "https://safeonweb.be/fr/rss"
+
+    # La page de sources est la seule autre déclaration de l'adresse : audit_sortie ne compare
+    # que les marqueurs de statut, pas les URL.
+    document = (Path(__file__).resolve().parent.parent / "SOURCES.md").read_text(encoding="utf-8")
+    assert source["url"] in document
+
+
 def test_le_glossaire_allemand_couvre_les_tournures_des_cert_et_de_la_presse():
     """CERT.at et BSI laissaient « Angriffe gegen » et « nicht spezifizierten Angriff » en allemand.
 

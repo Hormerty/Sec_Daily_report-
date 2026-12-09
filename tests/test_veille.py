@@ -492,6 +492,9 @@ class _ReponseFactice:
         import json as _json
         return iter([_json.dumps(self._charge).encode("utf-8")])
 
+    def close(self):
+        return None
+
 
 class _SessionFactice:
     def __init__(self, charge):
@@ -611,6 +614,7 @@ _DOC_SSVC = {"containers": {"adp": [{
 class _ReponseSSVC:
     def __init__(self, charge=None, code=200):
         self._charge, self.status_code = charge, code
+        self.headers = {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -618,6 +622,13 @@ class _ReponseSSVC:
 
     def json(self):
         return self._charge
+
+    def iter_content(self, chunk_size=1):
+        import json as _json
+        return iter([_json.dumps(self._charge).encode("utf-8")])
+
+    def close(self):
+        return None
 
 
 class _SessionSSVC:
@@ -960,7 +971,7 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
     appels = []
 
     class Session:
-        def get(self, url, timeout=None, headers=None):
+        def get(self, url, timeout=None, headers=None, stream=None):
             appels.append(dict(headers or {}))
             if len(appels) < 3:
                 raise veille.requests.ConnectionError("Remote end closed connection")
@@ -968,8 +979,15 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
 
     class Reponse:
         content = b"<rss></rss>"
+        headers = {}
 
         def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=1):
+            return iter([self.content])
+
+        def close(self):
             return None
 
     reponse = veille.fetch_feed(Session(), "https://exemple.test/feed/")
@@ -977,6 +995,59 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
     assert reponse.content == b"<rss></rss>"
     assert len(appels) == 3
     assert appels[-1].get("Accept-Encoding") == "identity"
+
+
+def test_fetch_feed_ne_replie_pas_sur_un_429():
+    """Changer d'agent apres un 429 multiplie les requetes et aggrave le quota."""
+    appels = []
+
+    class Reponse:
+        status_code = 429
+        headers = {}
+
+        def raise_for_status(self):
+            raise veille.requests.HTTPError("429", response=self)
+
+        def close(self):
+            return None
+
+    class Session:
+        def get(self, url, timeout=None, headers=None, stream=None):
+            appels.append(dict(headers or {}))
+            return Reponse()
+
+    with pytest.raises(veille.requests.HTTPError):
+        veille.fetch_feed(Session(), "https://exemple.test/feed/")
+
+    assert len(appels) == 1, "un 429 ne doit pas declencher les replis d'agent"
+
+
+def test_un_flux_au_dela_du_plafond_est_refuse_avant_lecture():
+    """Un flux hostile ne doit pas etre charge entierement avant le parsing."""
+    source = {"name": "Flux enorme", "url": "https://exemple.test/feed/", "category": veille.INTEL}
+
+    class Reponse:
+        status_code = 200
+        headers = {"Content-Length": str(veille.TAILLE_MAX_REPONSE + 1)}
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=1):
+            return iter([b"x"])
+
+        def close(self):
+            return None
+
+    class Session:
+        def get(self, *a, **k):
+            return Reponse()
+
+    articles, erreur = veille.collect_rss(
+        Session(), source, datetime(2026, 11, 1, tzinfo=timezone.utc), set())
+
+    assert articles == []
+    assert "trop volumineux" in erreur
 
 
 def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
@@ -1366,10 +1437,17 @@ ATOM_GCP = """<?xml version="1.0" encoding="utf-8"?>
 class _ReponseFlux:
     def __init__(self, contenu: bytes) -> None:
         self.content = contenu
+        self.headers = {}
         self.status_code = 200
 
     def raise_for_status(self) -> None:
         pass
+
+    def iter_content(self, chunk_size=1):
+        return iter([self.content])
+
+    def close(self) -> None:
+        return None
 
 
 class _SessionFlux:
@@ -1417,12 +1495,20 @@ def test_la_fraicheur_gcp_suit_le_bulletin_pas_la_reconstruction():
 class _ReponseAdvisory:
     def __init__(self, donnees):
         self._donnees = donnees
+        self.headers = {}
 
     def raise_for_status(self):
         pass
 
     def json(self):
         return self._donnees
+
+    def iter_content(self, chunk_size=1):
+        import json as _json
+        return iter([_json.dumps(self._donnees).encode("utf-8")])
+
+    def close(self):
+        return None
 
 
 class _SessionAdvisory:
@@ -1497,12 +1583,20 @@ class _ReponseMorceaux:
 class _ReponseJSON:
     def __init__(self, donnees):
         self._donnees = donnees
+        self.headers = {}
 
     def raise_for_status(self):
         pass
 
     def json(self):
         return self._donnees
+
+    def iter_content(self, chunk_size=1):
+        import json as _json
+        return iter([_json.dumps(self._donnees).encode("utf-8")])
+
+    def close(self):
+        return None
 
 
 class _SessionJSON:

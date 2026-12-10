@@ -4946,8 +4946,8 @@ def group_articles(results) -> tuple[dict[str, list[Article]], list[str]]:
     """Déduplique (liens et CVE) et regroupe par source. Retourne (groupes, liens_à_mémoriser).
 
     Un article dont TOUTES les CVE ont déjà été montrées n'est pas affiché de nouveau : sa source est
-    ajoutée à « Also covered by » sur l'article conservé. Son lien est quand même mémorisé
-    (sinon il reviendrait demain), car l'information a bien été livrée.
+    ajoutée à « Also covered by » sur les articles conservés qui portent ces CVE. Son lien est quand
+    même mémorisé (sinon il reviendrait demain), car l'information a bien été livrée.
     """
     groups: dict[str, list[Article]] = {}
     new_links: list[str] = []
@@ -4963,14 +4963,19 @@ def group_articles(results) -> tuple[dict[str, list[Article]], list[str]]:
             new_links.append(a.link)
             cves = set(a.cves)
             if cves and cves.issubset(cve_to_article):
-                target = cve_to_article[sorted(cves)[0]]
-                if a.source != target.source and all(s != a.source for s, _ in target.also_covered):
-                    target.also_covered.append((a.source, a.link))
-                if "⚡" in a.tags and "⚡" not in target.tags:
-                    # l'article fusionné signalait une campagne active : l'article conservé en hérite
-                    target.tags = f"{target.tags} ⚡".strip()
-                    target.score += 3
-                    target.severity = severity_badge(target.score)
+                # Un article peut couvrir les CVE de plusieurs articles conserves : il doit
+                # annoter chacun d'eux, pas seulement celui de la premiere CVE triee.
+                cibles = {id(cve_to_article[c]): cve_to_article[c] for c in cves}
+                for target in cibles.values():
+                    if a.source != target.source and all(
+                            s != a.source for s, _ in target.also_covered):
+                        target.also_covered.append((a.source, a.link))
+                    if "⚡" in a.tags and "⚡" not in target.tags:
+                        # l'article fusionné signalait une campagne active : l'article
+                        # conservé en hérite
+                        target.tags = f"{target.tags} ⚡".strip()
+                        target.score += 3
+                        target.severity = severity_badge(target.score)
                 continue
             for c in cves:
                 cve_to_article.setdefault(c, a)
@@ -4994,10 +4999,11 @@ def apply_corroboration(groups: dict[str, list[Article]],
     modifiees = 0
     for articles in groups.values():
         for a in articles:
-            sources: set[str] = set()
-            for c in a.cves:
-                sources |= cve_sources.get(c, set())
-            a.corroborated = len(sources)
+            # Le nombre retenu est celui de la CVE la mieux couverte. Additionner les sources
+            # de deux CVE differentes fabriquait une corroboration qui n'existait sur aucune
+            # d'elles : CVE 1 couverte par {A, B} et CVE 2 par {A, C} donnait trois sources.
+            a.corroborated = max(
+                (len(cve_sources.get(c, set())) for c in a.cves), default=0)
             avant = a.score
             if a.corroborated >= CORROBORATION_MIN:
                 a.score += CORROBORATION_BONUS      # couverture large : le signal est réel
@@ -5743,8 +5749,14 @@ def main_alert() -> int:
         subject, html_body, text_body = render_alert(to_send, reste)
         send_email(config, subject, html_body, text_body)
     if canaux:
-        poster_alertes(message_alerte(to_send, reste))
-    save_alert_state(previous, to_send)  # après l'envoi : un échec SMTP sera retenté au passage suivant
+        publies = poster_alertes(message_alerte(to_send, reste))
+        if not ALERT_MAIL and publies == 0:
+            # Courriel decoche et aucun webhook n'a repondu : memoriser l'alerte la perdrait
+            # pour de bon. Code 1 pour que l'echec se voie, sans ecrire l'etat.
+            log.error("Alerte non livree : aucun canal n'a repondu, etat non memorise")
+            return 1
+    # Après l'envoi : un échec SMTP lève avant cette ligne et sera retenté au passage suivant.
+    save_alert_state(previous, to_send)
     return 0
 
 

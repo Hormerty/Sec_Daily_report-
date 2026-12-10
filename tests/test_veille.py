@@ -2019,3 +2019,146 @@ def test_discover_feed_survit_a_une_oserror_sur_un_candidat():
             raise OSError("boom")
 
     assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None
+
+
+# --- Revue du 10 decembre : livraison, corroboration et fusion multi-CVE -------------------
+def _alerte_isolee(monkeypatch, article):
+    """Neutralise collecte et enrichissement : seul le chemin de livraison reste a tester."""
+    monkeypatch.setattr(veille, "validate_config", lambda: {})
+    monkeypatch.setattr(veille, "load_alert_state", lambda: (["deja-vu"], True))
+    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
+    monkeypatch.setattr(veille, "sources_alerte", lambda: [])
+    monkeypatch.setattr(veille, "fetch_mirage_stats", lambda session: {})
+    monkeypatch.setattr(veille, "enrich_with_mirage", lambda groupes, stats: None)
+    monkeypatch.setattr(veille, "open_db", lambda: None)
+    monkeypatch.setattr(veille, "record_source_results", lambda conn, resultats: None)
+    monkeypatch.setattr(veille, "load_cvss_cache", lambda conn: {})
+    monkeypatch.setattr(veille, "load_products", lambda conn: {})
+    monkeypatch.setattr(veille, "enrich", lambda *a, **k: None)
+    monkeypatch.setattr(veille, "group_articles", lambda resultats: ({}, []))
+    monkeypatch.setattr(veille, "dedupe_ransomware", lambda resultats: resultats)
+    monkeypatch.setattr(veille, "preselect", lambda groupes, connus: {"X": [article]})
+    monkeypatch.setattr(veille, "choose_alerts", lambda candidats, connus: [article])
+    monkeypatch.setattr(veille, "render_alert", lambda envoi, reste: ("s", "h", "t"))
+    monkeypatch.setattr(veille, "message_alerte", lambda envoi, reste: "alerte")
+    for nom in ("collect_cisa_kev", "collect_github_advisories",
+                "collect_ransomware_victims", "collect_hibp", "collect_euvd",
+                "collect_redhat", "collect_nvd_vendors", "collect_metasploit_cves",
+                "collect_gcp"):
+        monkeypatch.setattr(veille, nom, lambda *a, **k: ([], None))
+
+
+def _article_a_alerter():
+    article = _article(source="X", link="https://example.com/alerte",
+                       cves=("CVE-2026-9001",))
+    article.score = veille.ALERT_THRESHOLD + 10
+    return article
+
+
+def test_l_alerte_n_est_pas_memorisee_si_aucun_canal_n_a_livre(monkeypatch):
+    """Courriel decoche et tous les webhooks en echec : memoriser l'alerte la perdrait.
+
+    `poster_alertes` renvoie le nombre de succes, et il etait ignore : l'etat etait ecrit
+    quand meme, donc l'alerte ne repartait jamais.
+    """
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", False)
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "https://exemple.example/hook"}])
+    monkeypatch.setattr(veille, "poster_alertes", lambda texte: 0)
+
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+    courriels = []
+    monkeypatch.setattr(veille, "send_email", lambda *a, **k: courriels.append(True))
+
+    assert veille.main_alert() == 1
+    assert courriels == [], "le courriel est decoche : rien ne devait partir par lui"
+    assert memorisees == [], "une alerte non livree ne doit pas etre marquee comme vue"
+
+
+def test_l_alerte_est_memorisee_quand_un_webhook_a_livre(monkeypatch):
+    """Le controle positif : un canal a livre, l'etat est ecrit et le code est 0."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", False)
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "https://exemple.example/hook"}])
+    monkeypatch.setattr(veille, "poster_alertes", lambda texte: 1)
+
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    assert veille.main_alert() == 0
+    assert len(memorisees) == 1
+
+
+def test_l_alerte_est_memorisee_apres_un_courriel(monkeypatch):
+    """Courriel seul : il compte comme un canal, et l'echec SMTP leve avant l'ecriture."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", True)
+    monkeypatch.setattr(veille, "_cibles_webhooks", lambda: [])
+
+    courriels = []
+    monkeypatch.setattr(veille, "send_email", lambda *a, **k: courriels.append(True))
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    assert veille.main_alert() == 0
+    assert courriels == [True]
+    assert len(memorisees) == 1
+
+
+def test_la_corroboration_ne_cumule_pas_les_sources_de_deux_cve():
+    """Deux CVE couvertes chacune par deux sources ne font pas une corroboration de trois.
+
+    La somme portait sur l'union des sources de toutes les CVE : un article multi-CVE
+    recevait le bonus de trois sources sans qu'aucune CVE n'en ait trois.
+    """
+    article = _article(source="X", link="https://example.com/c1",
+                       cves=("CVE-2026-0001", "CVE-2026-0002"))
+    article.score = 10
+    veille.apply_corroboration(
+        {"X": [article]},
+        {"CVE-2026-0001": {"A", "B"}, "CVE-2026-0002": {"A", "C"}})
+
+    assert article.corroborated == 2
+    assert article.score == 10, "deux sources ne doivent pas declencher le bonus de trois"
+
+
+def test_la_corroboration_compte_une_cve_couverte_par_trois_sources():
+    """Le cas positif : une meme CVE couverte par trois sources garde son bonus."""
+    article = _article(source="X", link="https://example.com/c2", cves=("CVE-2026-0003",))
+    article.score = 10
+    veille.apply_corroboration({"X": [article]}, {"CVE-2026-0003": {"A", "B", "C"}})
+
+    assert article.corroborated == 3
+    assert article.score == 10 + veille.CORROBORATION_BONUS
+
+
+def test_la_fusion_rattache_l_article_a_toutes_les_cve_concernees():
+    """Un article qui couvre les CVE de deux articles conserves doit annoter les deux."""
+    premier = _article(source="A", link="https://example.com/a1",
+                       cves=("CVE-2026-1001",))
+    second = _article(source="B", link="https://example.com/b1",
+                      cves=("CVE-2026-1002",))
+    fusion = _article(source="C", link="https://example.com/c1",
+                      cves=("CVE-2026-1001", "CVE-2026-1002"), tags="⚡")
+    premier.score = second.score = fusion.score = 10
+
+    groupes, liens = veille.group_articles(
+        [([premier], None), ([second], None), ([fusion], None)])
+
+    assert premier.also_covered == [("C", "https://example.com/c1")]
+    assert second.also_covered == [("C", "https://example.com/c1")], (
+        "la seconde CVE perdue, la source C n'etait rattachee qu'a la premiere")
+    assert "⚡" in premier.tags and "⚡" in second.tags
+    assert premier.score == 13 and second.score == 13
+    assert "https://example.com/c1" in liens
+    assert all(fusion is not article for articles in groupes.values() for article in articles)

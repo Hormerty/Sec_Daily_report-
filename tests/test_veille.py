@@ -2243,6 +2243,17 @@ def test_un_netloc_sans_hote_n_est_pas_un_canal():
     assert veille._cible_utilisable({"type": "slack", "url": "HTTP://EXEMPLE"})
 
 
+def test_un_hote_invalide_n_est_pas_un_canal():
+    """Un hote n'est pas une chaine qui contient une lettre : espace, label vide, `%`, port vide."""
+    for url in ("http://ho st:8080", "http://exa mple.com:8080", "http://host .com:8080",
+                "http://-host:8080", "http://host..:8080", "http://host%20:8080",
+                "http://host:"):
+        assert not veille._cible_utilisable({"type": "slack", "url": url}), url
+    assert veille._cible_utilisable({"type": "slack", "url": "http://[2001:db8::1]:8080/x"})
+    assert veille._cible_utilisable({"type": "slack", "url": "http://sub.example.com:8080/x"})
+    assert veille._cible_utilisable({"type": "slack", "url": "http://host.:8080/x"})
+
+
 def test_un_jeton_telegram_blanc_n_est_pas_un_canal():
     assert not veille._cible_utilisable({"type": "telegram", "token": " ", "chat": " "})
     assert veille._cible_utilisable({"type": "telegram", "token": "t", "chat": "c"})

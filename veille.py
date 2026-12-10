@@ -10,6 +10,7 @@ import contextlib
 import csv
 import html
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -5484,6 +5485,27 @@ def message_alerte(articles: list[Article], reste: int = 0) -> str:
     return "\n".join(lignes)
 
 
+# Un hote est un nom DNS (labels alphanumeriques, tirets a l'interieur, point final tolere) ou
+# un litteral IPv6. Un espace, un label vide ou un `%` n'en sont pas : `requests` echouerait,
+# le repli courriel serait saute, et l'alerte ne serait livree par personne.
+HOTE_DNS = re.compile(
+    r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*"
+    r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?")
+
+
+def _hote_valide(hote: str) -> bool:
+    """Vrai pour un nom DNS ou un litteral IPv6, faux pour tout le reste."""
+    if not hote:
+        return False
+    if ":" in hote:                       # IPv6 : urlsplit a retire les crochets
+        try:
+            ipaddress.ip_address(hote)
+        except ValueError:
+            return False
+        return True
+    return HOTE_DNS.fullmatch(hote) is not None
+
+
 def _cible_utilisable(cible: dict) -> bool:
     """Le canal sera-t-il tente ? La meme regle des deux cotes.
 
@@ -5499,10 +5521,12 @@ def _cible_utilisable(cible: dict) -> bool:
         except ValueError:
             return False
         hote = morceaux.hostname or ""
-        # `netloc` ne suffit pas : `http://:8080` a un netloc et pas d'hote, `http://.` a un
-        # hote qui n'en est pas un. Un caractere alphanumerique est le minimum d'un vrai hote.
+        # `netloc` ne suffit pas : `http://:8080` a un netloc et pas d'hote, `http://ho st:8080`
+        # a un hote qui n'en est pas un. Le port vide (`http://host:`) n'est pas un port.
+        if morceaux.netloc.endswith(":"):
+            return False
         return (morceaux.scheme in ("http", "https")
-                and any(caractere.isalnum() for caractere in hote)
+                and _hote_valide(hote)
                 and (port is None or 0 < port < 65536))
     if genre == "telegram":
         return bool(str(cible.get("token") or "").strip()

@@ -225,7 +225,7 @@ from its output, not from memory.
 | vulneraibility.com | 34 entries, last one 16 October | holds, and the site now looks abandoned |
 | cve.now | 170 stars, pushed 11 November, Apache-2.0 | holds: its titles are model-written, so untraceable |
 | OSV | no feed, per-ecosystem archives | holds: a stack-audit API, not a daily source |
-| cvelistV5 | 3 333 stars, pushed today, no licence, 3.4 GB | accepted as reference data, collector not written yet |
+| cvelistV5 | 3 333 stars, pushed today, CVE Program Terms of Use, 3.4 GB | accepted as reference data, collector not written yet |
 | trickest/cve | 8 260 stars, pushed yesterday, MIT, 894 MB | holds: 70 % of critical CVEs already carry KEV or SSVC |
 | alex-ilgayev/secfeed | 32 stars, last push March 2025 | holds: abandoned, and used only as a candidate list |
 | SharonBrizinov/secfeed | 27 stars, last push January 2025 | holds: same |

@@ -2162,3 +2162,61 @@ def test_la_fusion_rattache_l_article_a_toutes_les_cve_concernees():
     assert premier.score == 13 and second.score == 13
     assert "https://example.com/c1" in liens
     assert all(fusion is not article for articles in groupes.values() for article in articles)
+
+
+def test_l_alerte_tente_le_webhook_quand_le_courriel_echoue(monkeypatch):
+    """Un SMTP casse ne doit pas empecher le second canal de livrer l'alerte."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", True)
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "https://exemple.example/hook"}])
+    monkeypatch.setattr(veille, "poster_alertes", lambda texte: 1)
+    monkeypatch.setattr(veille, "send_email",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("SMTP indisponible")))
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    assert veille.main_alert() == 0, "le webhook a livre : l'alerte ne doit pas etre perdue"
+    assert len(memorisees) == 1
+
+
+def test_l_alerte_n_est_pas_memorisee_quand_les_deux_canaux_echouent(monkeypatch):
+    """Courriel en echec et aucun webhook : code 1, etat intact pour la relance."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", True)
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "https://exemple.example/hook"}])
+    monkeypatch.setattr(veille, "poster_alertes", lambda texte: 0)
+    monkeypatch.setattr(veille, "send_email",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("SMTP indisponible")))
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    assert veille.main_alert() == 1
+    assert memorisees == []
+
+
+def test_un_webhook_incomplet_fait_revenir_au_courriel(monkeypatch):
+    """Un webhook sans URL n'est pas un canal : le repli courriel doit s'appliquer.
+
+    `canaux` etait teste pour sa seule presence : un webhook incomplet bloquait le repli
+    courriel, `poster_alertes` l'ignorait, et l'alerte n'etait livree par personne.
+    """
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", False)
+    monkeypatch.setattr(veille, "_cibles_webhooks", lambda: [{"type": "slack"}])
+    monkeypatch.setattr(veille, "poster_alertes", lambda texte: 0)
+    courriels = []
+    monkeypatch.setattr(veille, "send_email", lambda *a, **k: courriels.append(True))
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    assert veille.main_alert() == 0, "sans canal utilisable, le courriel doit partir"
+    assert courriels == [True]
+    assert len(memorisees) == 1

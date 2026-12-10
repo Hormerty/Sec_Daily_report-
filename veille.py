@@ -5484,6 +5484,19 @@ def message_alerte(articles: list[Article], reste: int = 0) -> str:
     return "\n".join(lignes)
 
 
+def _cible_utilisable(cible: dict) -> bool:
+    """Le canal sera-t-il tente ? La meme regle des deux cotes.
+
+    `main_alert` s'en sert pour decider du repli courriel : une liste de webhooks non vide ne
+    prouve rien, un webhook sans URL n'est pas un canal. Sans ce partage, le repli se decidait
+    sur une liste que l'envoi ignorait.
+    """
+    genre = str(cible.get("type") or "").lower()
+    if genre in ("slack", "discord"):
+        return str(cible.get("url") or "").lower().startswith(("http://", "https://"))
+    return genre == "telegram" and bool(cible.get("token") and cible.get("chat"))
+
+
 def poster_alertes(texte: str) -> int:
     """Publie l'alerte sur les canaux de discussion configurés ; renvoie le nombre de succès.
 
@@ -5496,18 +5509,20 @@ def poster_alertes(texte: str) -> int:
     publies = 0
     for cible in cibles:
         genre = str(cible.get("type") or "").lower()
-        try:
+        if genre in ("slack", "discord") and cible.get("url") and not _cible_utilisable(cible):
             # Un webhook vient du fichier local, mais un schema exotique (file:, ftp:)
             # produirait une erreur obscure a l'envoi : on refuse ce qui ne parle pas HTTP.
-            if genre in ("slack", "discord") and cible.get("url"):
-                if not str(cible["url"]).lower().startswith(("http://", "https://")):
-                    log.warning("Canal %s : adresse non HTTP, ignore", genre)
-                    continue
-            if genre == "slack" and cible.get("url"):
+            log.warning("Canal %s : adresse non HTTP, ignore", genre)
+            continue
+        if not _cible_utilisable(cible):
+            log.warning("Canal %s incomplet : ignore", genre or "?")
+            continue
+        try:
+            if genre == "slack":
                 reponse = requests.post(cible["url"], json={"text": texte}, timeout=15)
-            elif genre == "discord" and cible.get("url"):
+            elif genre == "discord":
                 reponse = requests.post(cible["url"], json={"content": texte[:1900]}, timeout=15)
-            elif genre == "telegram" and cible.get("token") and cible.get("chat"):
+            elif genre == "telegram":
                 reponse = requests.post(
                     f"https://api.telegram.org/bot{cible['token']}/sendMessage",
                     json={"chat_id": str(cible["chat"]), "text": texte[:4000]},
@@ -5743,19 +5758,30 @@ def main_alert() -> int:
     # Un courriel, et/ou des canaux de discussion. Si l'utilisateur a décoché le courriel
     # sans configurer de webhook, on garde le courriel : une alerte perdue serait pire.
     canaux = _cibles_webhooks()
-    if not ALERT_MAIL and not canaux:
+    utilisables = [cible for cible in canaux if _cible_utilisable(cible)]
+    if not ALERT_MAIL and not utilisables:
         log.warning("Aucun canal actif : le courriel est utilise par defaut")
-    if ALERT_MAIL or not canaux:
+    courriel_envoye = False
+    if ALERT_MAIL or not utilisables:
         subject, html_body, text_body = render_alert(to_send, reste)
-        send_email(config, subject, html_body, text_body)
+        try:
+            send_email(config, subject, html_body, text_body)
+            courriel_envoye = True
+        except Exception as exc:  # noqa: BLE001 - le webhook reste un second canal
+            if not utilisables:
+                raise
+            # Un SMTP casse ne doit pas empecher le webhook de livrer : sans cette reprise,
+            # l'alerte n'etait livree par personne tant que le courriel restait en echec.
+            log.error("Alerte : echec du courriel (%s), canaux de discussion tentes", exc)
+    publies = 0
     if canaux:
         publies = poster_alertes(message_alerte(to_send, reste))
-        if not ALERT_MAIL and publies == 0:
-            # Courriel decoche et aucun webhook n'a repondu : memoriser l'alerte la perdrait
-            # pour de bon. Code 1 pour que l'echec se voie, sans ecrire l'etat.
-            log.error("Alerte non livree : aucun canal n'a repondu, etat non memorise")
-            return 1
-    # Après l'envoi : un échec SMTP lève avant cette ligne et sera retenté au passage suivant.
+    if not courriel_envoye and publies == 0:
+        # Aucun canal n'a livre : memoriser l'alerte la perdrait pour de bon. Code 1 pour que
+        # l'echec se voie, sans ecrire l'etat.
+        log.error("Alerte non livree : aucun canal n'a repondu, etat non memorise")
+        return 1
+    # L'alerte est livree par au moins un canal : l'etat peut etre memorise.
     save_alert_state(previous, to_send)
     return 0
 

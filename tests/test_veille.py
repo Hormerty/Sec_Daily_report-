@@ -2231,6 +2231,18 @@ def test_une_adresse_sans_hote_n_est_pas_un_canal():
     assert veille._cible_utilisable({"type": "discord", "url": "http://10.0.0.5:8080/hook"})
 
 
+def test_un_netloc_sans_hote_n_est_pas_un_canal():
+    """`netloc` n'est pas `hostname` : `http://:8080` a un netloc et aucun hote."""
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://:8080"})
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://user@:8080"})
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://."})
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://host:bad"})
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://host:99999"})
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://[::1"})
+    assert veille._cible_utilisable({"type": "slack", "url": "http://[::1]:8080/hook"})
+    assert veille._cible_utilisable({"type": "slack", "url": "HTTP://EXEMPLE"})
+
+
 def test_un_jeton_telegram_blanc_n_est_pas_un_canal():
     assert not veille._cible_utilisable({"type": "telegram", "token": " ", "chat": " "})
     assert veille._cible_utilisable({"type": "telegram", "token": "t", "chat": "c"})

@@ -5495,9 +5495,15 @@ def _cible_utilisable(cible: dict) -> bool:
     if genre in ("slack", "discord"):
         try:
             morceaux = urlsplit(str(cible.get("url") or "").strip())
-        except ValueError:            # adresse IPv6 malformee, par exemple
+            port = morceaux.port     # ValueError si le port n'est pas numerique ou hors bornes
+        except ValueError:
             return False
-        return morceaux.scheme in ("http", "https") and bool(morceaux.netloc)
+        hote = morceaux.hostname or ""
+        # `netloc` ne suffit pas : `http://:8080` a un netloc et pas d'hote, `http://.` a un
+        # hote qui n'en est pas un. Un caractere alphanumerique est le minimum d'un vrai hote.
+        return (morceaux.scheme in ("http", "https")
+                and any(caractere.isalnum() for caractere in hote)
+                and (port is None or 0 < port < 65536))
     if genre == "telegram":
         return bool(str(cible.get("token") or "").strip()
                     and str(cible.get("chat") or "").strip())

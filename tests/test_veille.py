@@ -2220,3 +2220,44 @@ def test_un_webhook_incomplet_fait_revenir_au_courriel(monkeypatch):
     assert veille.main_alert() == 0, "sans canal utilisable, le courriel doit partir"
     assert courriels == [True]
     assert len(memorisees) == 1
+
+
+def test_une_adresse_sans_hote_n_est_pas_un_canal():
+    """`http://` a un schema mais pas d'hote : ce n'est pas un webhook."""
+    assert not veille._cible_utilisable({"type": "slack", "url": "http://"})
+    assert not veille._cible_utilisable({"type": "slack", "url": "https://"})
+    assert not veille._cible_utilisable({"type": "discord", "url": "file:///etc/passwd"})
+    assert veille._cible_utilisable({"type": "slack", "url": "https://exemple.example/hook"})
+    assert veille._cible_utilisable({"type": "discord", "url": "http://10.0.0.5:8080/hook"})
+
+
+def test_un_jeton_telegram_blanc_n_est_pas_un_canal():
+    assert not veille._cible_utilisable({"type": "telegram", "token": " ", "chat": " "})
+    assert veille._cible_utilisable({"type": "telegram", "token": "t", "chat": "c"})
+
+
+def test_poster_alertes_ne_poste_pas_sur_une_adresse_sans_hote(monkeypatch):
+    appels = []
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "http://"}])
+    monkeypatch.setattr(veille.requests, "post", lambda *a, **k: appels.append(a))
+    assert veille.poster_alertes("bonjour") == 0
+    assert appels == []
+
+
+def test_un_bug_du_courriel_n_est_pas_masque_par_le_webhook(monkeypatch):
+    """Un ValueError n'est pas une panne SMTP : il doit remonter, pas etre avale."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    monkeypatch.setattr(veille, "ALERT_MAIL", True)
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": "slack", "url": "https://exemple.example/hook"}])
+    monkeypatch.setattr(veille, "send_email",
+                        lambda *a, **k: (_ for _ in ()).throw(ValueError("bug")))
+    memorisees = []
+    monkeypatch.setattr(veille, "save_alert_state",
+                        lambda previous, articles: memorisees.append(list(articles)))
+
+    with pytest.raises(ValueError):
+        veille.main_alert()
+    assert memorisees == []

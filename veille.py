@@ -5486,16 +5486,22 @@ def message_alerte(articles: list[Article], reste: int = 0) -> str:
 
 
 # Un hote est un nom DNS (labels alphanumeriques, tirets a l'interieur, point final tolere) ou
-# un litteral IPv6. Un espace, un label vide ou un `%` n'en sont pas : `requests` echouerait,
-# le repli courriel serait saute, et l'alerte ne serait livree par personne.
+# un litteral IPv6. Un espace, un label vide, un `_` ou un `%` n'en sont pas : `requests`
+# echouerait, le repli courriel serait saute, et l'alerte ne serait livree par personne.
 HOTE_DNS = re.compile(
-    r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*"
-    r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?")
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?")
 
 
 def _hote_valide(hote: str) -> bool:
-    """Vrai pour un nom DNS ou un litteral IPv6, faux pour tout le reste."""
+    """Vrai pour un nom DNS ou un litteral IPv6, faux pour tout le reste.
+
+    Un nom DNS fait au plus 253 octets hors point final ; cinq labels de 63 en font 319 et ne
+    sont pas un hote. Un litteral IPv6 est borne par `ipaddress`.
+    """
     if not hote:
+        return False
+    if "%" in hote:                       # zone ID IPv6 (`fe80::1%eth0`) : pas un hote de webhook
         return False
     if ":" in hote:                       # IPv6 : urlsplit a retire les crochets
         try:
@@ -5503,6 +5509,8 @@ def _hote_valide(hote: str) -> bool:
         except ValueError:
             return False
         return True
+    if len(hote.rstrip(".")) > 253:
+        return False
     return HOTE_DNS.fullmatch(hote) is not None
 
 

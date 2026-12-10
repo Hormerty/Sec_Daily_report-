@@ -2243,15 +2243,32 @@ def test_un_netloc_sans_hote_n_est_pas_un_canal():
     assert veille._cible_utilisable({"type": "slack", "url": "HTTP://EXEMPLE"})
 
 
+def test_un_hote_trop_long_n_est_pas_un_canal():
+    """Un nom DNS fait au plus 253 octets : cinq labels de 63 en font 319."""
+    trop_long = ".".join(["a" * 63] * 5)
+    assert len(trop_long) == 319
+    assert not veille._cible_utilisable({"type": "slack", "url": f"http://{trop_long}:8080"})
+
+    a_la_limite = ".".join(["a" * 63] * 3 + ["a" * 61])
+    assert len(a_la_limite) == 253
+    assert veille._cible_utilisable({"type": "slack", "url": f"http://{a_la_limite}:8080"})
+
+    un_de_trop = ".".join(["a" * 63] * 3 + ["a" * 62])
+    assert len(un_de_trop) == 254
+    assert not veille._cible_utilisable({"type": "slack", "url": f"http://{un_de_trop}:8080"})
+
+
 def test_un_hote_invalide_n_est_pas_un_canal():
     """Un hote n'est pas une chaine qui contient une lettre : espace, label vide, `%`, port vide."""
     for url in ("http://ho st:8080", "http://exa mple.com:8080", "http://host .com:8080",
                 "http://-host:8080", "http://host..:8080", "http://host%20:8080",
-                "http://host:"):
+                "http://host:", "http://_:8080", "http://host_:8080",
+                "http://[fe80::1%25eth0]:8080"):
         assert not veille._cible_utilisable({"type": "slack", "url": url}), url
     assert veille._cible_utilisable({"type": "slack", "url": "http://[2001:db8::1]:8080/x"})
     assert veille._cible_utilisable({"type": "slack", "url": "http://sub.example.com:8080/x"})
     assert veille._cible_utilisable({"type": "slack", "url": "http://host.:8080/x"})
+    assert veille._cible_utilisable({"type": "slack", "url": "http://my-host.example:8080/x"})
 
 
 def test_un_jeton_telegram_blanc_n_est_pas_un_canal():

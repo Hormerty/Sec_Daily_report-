@@ -1838,6 +1838,11 @@ RSS_SOURCES = [
     {"name": "AttackIQ", "url": "https://attackiq.com/blog/feed/", "category": INTEL},
     # ATT&CK sort deux versions par an (avril et octobre) : cadence propre de 180 jours.
     {"name": "MITRE ATT&CK", "url": "https://medium.com/feed/mitre-attack", "category": INTEL},
+    # Quatre sources retenues du depot ransomfeed/cyber-news (11 decembre 2026).
+    {"name": "TrustedSec", "url": "https://www.trustedsec.com/feed/", "category": INTEL},
+    {"name": "Bishop Fox", "url": "https://bishopfox.com/feeds/blog.rss", "category": INTEL},
+    {"name": "Compass Security", "url": "https://blog.compass-security.com/feed/", "category": INTEL},
+    {"name": "Embrace The Red", "url": "https://embracethered.com/blog/index.xml", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
     {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
@@ -1987,6 +1992,7 @@ SOURCE_WEIGHTS = {
     "Apple Security Research": 2, "OpenSSF": 2, "Shielder": 2, "SecureLayer7": 2,
     "Uptycs": 2, "runZero": 2, "Embee Research": 2, "Resecurity": 2, "Criminal IP": 2,
     "Stormshield": 2, "Detectify Labs": 2, "AttackIQ": 2, "MITRE ATT&CK": 2,
+    "TrustedSec": 2, "Bishop Fox": 2, "Compass Security": 2, "Embrace The Red": 2,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,

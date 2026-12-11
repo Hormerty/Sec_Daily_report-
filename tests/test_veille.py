@@ -1311,6 +1311,15 @@ def test_la_table_des_cadences_ne_nomme_que_des_sources_vivantes():
             assert veille.CADENCE_SOURCES[nom] >= defaut, (nom, veille.CADENCE_SOURCES[nom], defaut)
 
 
+def test_les_quatre_sources_ransomfeed_sont_presentes():
+    """Quatre sources retenues du depot ransomfeed, toutes en INTEL poids 2."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    for nom in ("TrustedSec", "Bishop Fox", "Compass Security", "Embrace The Red"):
+        assert nom in sources, nom
+        assert sources[nom]["category"] == veille.INTEL, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

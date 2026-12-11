@@ -1715,6 +1715,62 @@ def test_decompresser_borne_refuse_une_bombe():
         veille.decompresser_borne(bombe, plafond=10_000)
 
 
+def test_un_plafond_de_source_est_respecte():
+    """Une source peut demander plus que le plafond global, sans le relever pour les autres."""
+
+    class Reponse:
+        headers = {}
+        status_code = 200
+        url = "https://exemple.test/feed/"
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size=1):
+            return iter([b"a" * 500])
+
+        def close(self):
+            return None
+
+    class Session:
+        def get(self, *arguments, **options):
+            return Reponse()
+
+    assert veille.fetch_feed(Session(), "https://exemple.test/feed/", plafond=1000)
+    with pytest.raises(ValueError):
+        veille.fetch_feed(Session(), "https://exemple.test/feed/", plafond=100)
+
+
+def test_collect_rss_passe_le_plafond_de_la_source(monkeypatch):
+    """Le plafond declare par la source doit atteindre fetch_feed, repli compris."""
+    appels = []
+
+    class Reponse:
+        content = (b"<?xml version='1.0'?><rss version='2.0'><channel>"
+                   b"<title>t</title></channel></rss>")
+
+    def faux_fetch(session, url, reader_only=False, plafond=None):
+        appels.append((url, plafond))
+        return Reponse()
+
+    monkeypatch.setattr(veille, "fetch_feed", faux_fetch)
+    source = {"name": "Elastic Security Labs", "url": "https://exemple.test/feed/",
+              "category": veille.INTEL, "taille_max": 12_000_000}
+    veille.collect_rss(object(), source, datetime.now(timezone.utc), set())
+
+    assert appels, "fetch_feed n'a pas ete appele"
+    assert all(plafond == 12_000_000 for _, plafond in appels), appels
+    assert all(url == "https://exemple.test/feed/" for url, _ in appels)
+
+
+def test_elastic_a_un_plafond_de_douze_megaoctets():
+    """Elastic publie un flux de ~9 Mo : c'est la seule source qui releve son plafond."""
+    elastic = next(s for s in veille.RSS_SOURCES if s["name"] == "Elastic Security Labs")
+    assert elastic.get("taille_max") == 12_000_000
+    relevees = [s["name"] for s in veille.RSS_SOURCES if s.get("taille_max")]
+    assert relevees == ["Elastic Security Labs"], relevees
+
+
 def test_le_csv_epss_tient_dans_son_propre_plafond():
     """Le CSV quotidien d'EPSS decompresse a environ 12,7 Mo (mesure du 3 decembre 2026).
 

@@ -1702,7 +1702,8 @@ RSS_SOURCES = [
     {"name": "Microsoft Security", "url": "https://www.microsoft.com/en-us/security/blog/feed/", "category": INTEL},
     {"name": "The DFIR Report", "url": "https://thedfirreport.com/feed/", "category": INTEL},
     {"name": "SentinelOne Labs", "url": "https://www.sentinelone.com/labs/feed/", "category": INTEL},
-    {"name": "Elastic Security Labs", "url": "https://www.elastic.co/security-labs/rss/feed.xml", "category": INTEL},
+    {"name": "Elastic Security Labs", "url": "https://www.elastic.co/security-labs/rss/feed.xml",
+     "category": INTEL, "taille_max": 12_000_000},
     {"name": "Recorded Future", "url": "https://www.recordedfuture.com/feed/", "category": INTEL},
     {"name": "Red Canary", "url": "https://www.redcanary.com/blog/feed/", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
@@ -2580,15 +2581,16 @@ def _valeur_cvss(brut) -> float | None:
         return None
 
 
-def _reponse_bornee(reponse):
+def _reponse_bornee(reponse, plafond: int | None = None):
     """Lit le corps sous le plafond, puis ferme la connexion.
 
     Le corps borné est posé dans `_content` : les appelants continuent de lire `content` ou
     `json()`, mais une réponse hostile ne peut plus être entièrement chargée avant le parsing.
     Sans cela, `fetch_feed` téléchargeait tout avant `feedparser` : M-5 ne couvrait que les
-    exports JSON.
+    exports JSON. `plafond` permet a une source legitime de dire son propre plafond (Elastic
+    publie un flux de 9 Mo) sans relever celui des autres.
     """
-    reponse._content = _lire_borne_ferme(reponse)
+    reponse._content = _lire_borne_ferme(reponse, plafond)
     reponse._content_consumed = True
     return reponse
 
@@ -2598,7 +2600,8 @@ def _json_borne(reponse):
     return json.loads(_reponse_bornee(reponse)._content)
 
 
-def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
+def fetch_feed(session: requests.Session, url: str, reader_only: bool = False,
+               plafond: int | None = None):
     """Récupère un flux borné, avec une seconde tentative sous un agent de lecteur.
 
     L'en-tête Accept reste local à cet appel pour ne pas modifier les réponses JSON (NVD, KEV,
@@ -2608,17 +2611,19 @@ def fetch_feed(session: requests.Session, url: str, reader_only: bool = False):
 
     `reader_only` saute la première tentative : utile quand elle a déjà rendu du HTML au lieu
     d'un flux, cas où aucune exception n'est levée et où le repli ne se déclencherait pas.
+
+    `plafond` est le plafond de lecture de cette source ; None garde `TAILLE_MAX_REPONSE`.
     """
     if reader_only:
         response = session.get(url, timeout=TIMEOUT, stream=True,
                                headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
         _verifier(response)
-        return _reponse_bornee(response)
+        return _reponse_bornee(response, plafond)
 
     def _essai(entetes):
         reponse = session.get(url, timeout=TIMEOUT, stream=True, headers=entetes)
         _verifier(reponse)
-        return _reponse_bornee(reponse)
+        return _reponse_bornee(reponse, plafond)
 
     try:
         return _essai({"Accept": _FEED_ACCEPT})
@@ -2771,8 +2776,9 @@ def _entry_date(entry) -> datetime | None:
 def collect_rss(session: requests.Session, source: dict, since: datetime,
                 seen: set[str]) -> tuple[list[Article], str | None]:
     """Retourne (articles, erreur_ou_None)."""
+    plafond = source.get("taille_max")
     try:
-        response = fetch_feed(session, source["url"])
+        response = fetch_feed(session, source["url"], plafond=plafond)
     except (requests.RequestException, ValueError) as exc:
         log.warning("%s: %s", source["name"], exc)
         raison = "flux trop volumineux" if isinstance(exc, ValueError) else _raison_courte(exc)
@@ -2796,7 +2802,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
         # un flux réellement vide. feedparser ne marque pas toujours `bozo` sur du HTML, donc on
         # retente avec l'agent de lecteur dès qu'il n'y a rien, avant de conclure.
         try:
-            seconde = fetch_feed(session, source["url"], reader_only=True)
+            seconde = fetch_feed(session, source["url"], reader_only=True, plafond=plafond)
             feed_lecteur = feedparser.parse(seconde.content)
         except Exception:  # noqa: BLE001 - un repli qui échoue ne doit pas tuer la source
             feed_lecteur = None

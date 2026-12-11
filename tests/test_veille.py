@@ -1320,6 +1320,19 @@ def test_les_quatre_sources_ransomfeed_sont_presentes():
         assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
 
 
+def test_les_sept_sources_dnlongen_sont_presentes():
+    """Sept sources retenues du depot dnlongen, et la cadence trimestrielle d'Oracle."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    alertes = {"Splunk Security Announcements", "Oracle Security Alerts"}
+    intel = {"Huntress", "Fortinet Threat Research", "Didier Stevens",
+             "Windows Incident Response", "Cyber Threat Alliance"}
+    for nom in alertes | intel:
+        assert nom in sources, nom
+        assert sources[nom]["category"] == (veille.ALERTS if nom in alertes else veille.INTEL)
+        assert veille.SOURCE_WEIGHTS.get(nom) == (3 if nom in alertes else 2), nom
+    assert veille.cadence_source(sources["Oracle Security Alerts"]) == 60
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

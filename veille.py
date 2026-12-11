@@ -1555,6 +1555,7 @@ CADENCE_SOURCES = {
     "MITRE ATT&CK": 180,
     "VirusTotal Blog": 45,
     "The DFIR Report": 30,
+    "Oracle Security Alerts": 60,
 }
 
 
@@ -1674,6 +1675,12 @@ RSS_SOURCES = [
     {"name": "Palo Alto Advisories", "url": "https://security.paloaltonetworks.com/rss.xml", "category": ALERTS},
     {"name": "Cisco PSIRT", "url": "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", "category": ALERTS},
     {"name": "CIS Advisories", "url": "https://www.cisecurity.org/feed/advisories", "category": ALERTS},
+    # Deux avis retenus du depot dnlongen/Infosec-News (11 decembre 2026).
+    {"name": "Splunk Security Announcements",
+     "url": "https://www.splunk.com/page/securityportal/rss", "category": ALERTS},
+    {"name": "Oracle Security Alerts",
+     "url": "https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml",
+     "category": ALERTS},
     # Cinq avis et alertes retenus du depot phretor/infosec-opml (11 decembre 2026).
     {"name": "Canadian Centre for Cyber Security",
      "url": "https://cyber.gc.ca/webservice/en/rss/alerts", "category": ALERTS},
@@ -1843,6 +1850,15 @@ RSS_SOURCES = [
     {"name": "Bishop Fox", "url": "https://bishopfox.com/feeds/blog.rss", "category": INTEL},
     {"name": "Compass Security", "url": "https://blog.compass-security.com/feed/", "category": INTEL},
     {"name": "Embrace The Red", "url": "https://embracethered.com/blog/index.xml", "category": INTEL},
+    # Cinq sources retenues du depot dnlongen/Infosec-News (11 decembre 2026).
+    {"name": "Huntress", "url": "https://www.huntress.com/blog/rss.xml", "category": INTEL},
+    {"name": "Fortinet Threat Research",
+     "url": "https://feeds.fortinet.com/fortinet/blog/threat-research", "category": INTEL},
+    {"name": "Didier Stevens", "url": "https://blog.didierstevens.com/feed/", "category": INTEL},
+    {"name": "Windows Incident Response",
+     "url": "https://windowsir.blogspot.com/feeds/posts/default", "category": INTEL},
+    {"name": "Cyber Threat Alliance",
+     "url": "https://www.cyberthreatalliance.org/feed/", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
     {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
@@ -1993,6 +2009,9 @@ SOURCE_WEIGHTS = {
     "Uptycs": 2, "runZero": 2, "Embee Research": 2, "Resecurity": 2, "Criminal IP": 2,
     "Stormshield": 2, "Detectify Labs": 2, "AttackIQ": 2, "MITRE ATT&CK": 2,
     "TrustedSec": 2, "Bishop Fox": 2, "Compass Security": 2, "Embrace The Red": 2,
+    "Huntress": 2, "Fortinet Threat Research": 2, "Didier Stevens": 2,
+    "Windows Incident Response": 2, "Cyber Threat Alliance": 2,
+    "Splunk Security Announcements": 3, "Oracle Security Alerts": 3,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,

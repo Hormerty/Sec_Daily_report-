@@ -1534,6 +1534,42 @@ def test_l_amorcage_est_ignore():
     assert stats["mediane_recente"] == pytest.approx(100, abs=1)
 
 
+def test_un_redirect_vers_le_meme_hote_avec_port_explicite_n_est_pas_un_deplacement():
+    """« https://exemple.test:443/feed » est la meme adresse que « https://exemple.test/feed ».
+
+    AttackIQ redirige vers son propre flux en ajoutant :443 ; comparer le netloc le faisait
+    signaler comme deplace a chaque passage, sans qu'aucune correction d'URL ne puisse l'eteindre.
+    """
+    import veille
+
+    class Reponse:
+        url = "https://exemple.test:443/feed.xml"
+
+    assert veille._redirect_target({"url": "https://exemple.test/feed.xml"}, Reponse()) is None
+
+
+def test_un_redirect_vers_un_autre_hote_reste_signale():
+    import veille
+
+    class Reponse:
+        url = "https://nouveau.test/feed.xml"
+
+    assert veille._redirect_target(
+        {"url": "https://exemple.test/feed.xml"}, Reponse()) == "https://nouveau.test/feed.xml"
+
+
+def test_les_sources_repointees_suivent_leur_adresse_finale():
+    """Les dix flux qui redirigeaient a chaque run portent leur adresse definitive."""
+    import veille
+
+    urls = {s["name"]: s["url"] for s in veille.RSS_SOURCES}
+    assert urls["0patch Blog"] == "https://0patch.com/rss.xml"
+    assert urls["Splunk Security Announcements"] == "https://advisory.splunk.com/feed.xml"
+    assert urls["Trail of Bits"] == "https://blog.trailofbits.com/index.xml"
+    assert urls["TrustedSec"] == "https://www.trustedsec.com/feed.rss"
+    assert urls["RIA (Estonia)"] == "https://www.ria.ee/en/rss-feeds/rss.xml"
+
+
 def test_la_mediane_ne_se_laisse_pas_deplacer_par_un_pic():
     import veille
 

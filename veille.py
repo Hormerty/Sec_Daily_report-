@@ -1677,19 +1677,20 @@ RSS_SOURCES = [
     {"name": "CIS Advisories", "url": "https://www.cisecurity.org/feed/advisories", "category": ALERTS},
     # Deux avis retenus du depot dnlongen/Infosec-News (11 decembre 2026).
     {"name": "Splunk Security Announcements",
-     "url": "https://www.splunk.com/page/securityportal/rss", "category": ALERTS},
+     "url": "https://advisory.splunk.com/feed.xml", "category": ALERTS},
     {"name": "Oracle Security Alerts",
      "url": "https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml",
      "category": ALERTS},
     # Cinq avis et alertes retenus du depot phretor/infosec-opml (11 decembre 2026).
     {"name": "Canadian Centre for Cyber Security",
-     "url": "https://cyber.gc.ca/webservice/en/rss/alerts", "category": ALERTS},
+     "url": "https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=en",
+     "category": ALERTS},
     {"name": "NHS Digital Cyber Alerts",
      "url": "https://digital.nhs.uk/feed/cyber-alerts-feed.xml", "category": ALERTS},
     {"name": "Linux kernel CVE announcements",
      "url": "https://lore.kernel.org/linux-cve-announce/new.atom", "category": ALERTS},
     {"name": "Kaspersky ICS CERT", "url": "https://ics-cert.kaspersky.com/feed/", "category": ALERTS},
-    {"name": "RIA (Estonia)", "url": "https://www.ria.ee/en/news-feed/all/feed", "category": ALERTS,
+    {"name": "RIA (Estonia)", "url": "https://www.ria.ee/en/rss-feeds/rss.xml", "category": ALERTS,
      "country": "EE"},
     # Ivanti : un bulletin mensuel qui recense les correctifs par produit, sans CVE dans le
     # résumé du flux. Le titre est générique, le détail est dans la page liée. Il n'entre dans
@@ -1811,7 +1812,7 @@ RSS_SOURCES = [
     # Huit sources retenues apres examen du depot zer0yu/CyberSecurityRSS (11 decembre 2026) :
     # recherche propre, en anglais, dates presentes. Les flux chinois et les agregateurs du
     # depot sont ecartes (voir SOURCES.md).
-    {"name": "Trail of Bits", "url": "https://blog.trailofbits.com/feed/", "category": INTEL},
+    {"name": "Trail of Bits", "url": "https://blog.trailofbits.com/index.xml", "category": INTEL},
     {"name": "Quarkslab", "url": "https://blog.quarkslab.com/feeds/all.rss.xml", "category": INTEL},
     {"name": "Telekom Security", "url": "https://github.security.telekom.com/atom.xml", "category": INTEL},
     {"name": "Praetorian", "url": "https://www.praetorian.com/blog/feed", "category": INTEL},
@@ -1821,7 +1822,7 @@ RSS_SOURCES = [
     {"name": "Binary Ninja", "url": "https://binary.ninja/feed.xml", "category": INTEL},
     # Trois sources retenues du depot thehappydinoa/awesome-threat-intel-rss (11 decembre 2026).
     {"name": "SOC Prime", "url": "https://socprime.com/blog/feed/", "category": INTEL},
-    {"name": "0patch Blog", "url": "https://blog.0patch.com/feeds/posts/default", "category": INTEL},
+    {"name": "0patch Blog", "url": "https://0patch.com/rss.xml", "category": INTEL},
     # Dix-sept sources retenues du depot phretor/infosec-opml (11 decembre 2026).
     {"name": "Flashpoint", "url": "https://flashpoint.io/blog/feed/", "category": INTEL},
     {"name": "F5 Labs", "url": "https://www.f5.com/labs/rss-feeds/all.xml", "category": INTEL},
@@ -1833,7 +1834,7 @@ RSS_SOURCES = [
     {"name": "Adversa AI", "url": "https://adversa.ai/rss.xml", "category": INTEL},
     {"name": "Apple Security Research", "url": "https://security.apple.com/blog/feed.rss", "category": INTEL},
     {"name": "OpenSSF", "url": "https://openssf.org/feed/", "category": INTEL},
-    {"name": "Shielder", "url": "https://shielder.com/blog/feed/", "category": INTEL},
+    {"name": "Shielder", "url": "https://www.shielder.com/blog/index.xml", "category": INTEL},
     {"name": "SecureLayer7", "url": "https://blog.securelayer7.net/feed/", "category": INTEL},
     {"name": "Uptycs", "url": "https://www.uptycs.com/blog/rss.xml", "category": INTEL},
     {"name": "runZero", "url": "https://www.runzero.com/blog/index.xml", "category": INTEL},
@@ -1842,12 +1843,12 @@ RSS_SOURCES = [
     {"name": "Criminal IP", "url": "https://blog.criminalip.io/feed/", "category": INTEL},
     # Quatre sources retenues du depot cudeso/OPML-Security-Feeds (11 decembre 2026).
     {"name": "Stormshield", "url": "https://www.stormshield.com/feed/", "category": INTEL},
-    {"name": "Detectify Labs", "url": "https://labs.detectify.com/feed/atom/", "category": INTEL},
+    {"name": "Detectify Labs", "url": "https://detectify.com/blog/category/labs/feed", "category": INTEL},
     {"name": "AttackIQ", "url": "https://attackiq.com/blog/feed/", "category": INTEL},
     # ATT&CK sort deux versions par an (avril et octobre) : cadence propre de 180 jours.
     {"name": "MITRE ATT&CK", "url": "https://medium.com/feed/mitre-attack", "category": INTEL},
     # Quatre sources retenues du depot ransomfeed/cyber-news (11 decembre 2026).
-    {"name": "TrustedSec", "url": "https://www.trustedsec.com/feed/", "category": INTEL},
+    {"name": "TrustedSec", "url": "https://www.trustedsec.com/feed.rss", "category": INTEL},
     {"name": "Bishop Fox", "url": "https://bishopfox.com/feeds/blog.rss", "category": INTEL},
     {"name": "Compass Security", "url": "https://blog.compass-security.com/feed/", "category": INTEL},
     {"name": "Embrace The Red", "url": "https://embracethered.com/blog/index.xml", "category": INTEL},
@@ -1863,7 +1864,7 @@ RSS_SOURCES = [
     # Huit sources retenues du depot inneromost/CybeRSS (11 decembre 2026).
     {"name": "NetSPI", "url": "https://www.netspi.com/feed/", "category": INTEL},
     {"name": "FourCore", "url": "https://feeds.feedburner.com/fourcore/84qwrnfiny4", "category": INTEL},
-    {"name": "Lenny Zeltser", "url": "https://zeltser.com/feed/", "category": INTEL},
+    {"name": "Lenny Zeltser", "url": "https://zeltser.com/rss.xml", "category": INTEL},
     {"name": "JerryGamblin", "url": "https://jerrygamblin.com/feed/", "category": INTEL},
     {"name": "ITRES Labs", "url": "https://labs.itresit.es/feed/", "category": INTEL},
     {"name": "it4sec", "url": "https://it4sec.substack.com/feed", "category": INTEL},
@@ -2913,7 +2914,10 @@ def _redirect_target(source: dict, response) -> str | None:
     if not finale or finale == origine:
         return None
     demande, obtenu = urlsplit(origine), urlsplit(finale)
-    domaine = lambda u: u.netloc.lower().removeprefix("www.")
+    # L'hote seul, sans le port : « https://exemple.test:443/feed » et « https://exemple.test/feed »
+    # sont la meme adresse. Comparer le netloc faisait signaler AttackIQ comme deplace a chaque
+    # passage, et aucune correction d'URL n'aurait pu l'eteindre.
+    domaine = lambda u: (u.hostname or "").lower().removeprefix("www.")
     if domaine(demande) != domaine(obtenu):
         return finale
     if demande.path.rstrip("/") != obtenu.path.rstrip("/"):

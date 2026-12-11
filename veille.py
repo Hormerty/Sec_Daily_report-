@@ -1506,6 +1506,18 @@ NEWS = "News & Media"
 INTEL = "Threat Intelligence"
 BLOGS = "Blogs & OSINT"
 CATEGORY_ORDER = [ALERTS, DARKWEB, NEWS, INTEL, BLOGS]
+#: Cadence attendue par categorie, en jours : au-dela, une source est en retard, pas seulement
+#: lente. Un CERT publie quand il a un avis, une source d'intelligence environ une fois par
+#: mois ; un seuil unique a quinze jours criait « muette » sur les seconds (VirusTotal, 20 jours).
+CADENCE_JOURS = {ALERTS: 14, DARKWEB: 14, NEWS: 7, INTEL: 30, BLOGS: SEUIL_SILENCE_BLOG}
+CADENCE_PAR_DEFAUT = 14
+
+
+def cadence_source(source: dict) -> int:
+    """Jours attendus entre deux publications de cette source."""
+    return CADENCE_JOURS.get(source.get("category"), CADENCE_PAR_DEFAUT)
+
+
 SOURCE_RANSOMWARE_LIVE = "Ransomware.live"
 SOURCE_KEV = "CISA KEV"
 SOURCE_GITHUB = "GitHub Advisory"
@@ -1697,7 +1709,6 @@ RSS_SOURCES = [
     {"name": "Wiz", "url": "https://www.wiz.io/feed/rss.xml", "category": INTEL},
     {"name": "ReversingLabs", "url": "https://www.reversinglabs.com/blog/rss.xml", "category": INTEL},
     {"name": "watchTowr Labs", "url": "https://labs.watchtowr.com/rss/", "category": INTEL},
-    {"name": "WeLiveSecurity (ESET)", "url": "https://www.welivesecurity.com/en/rss/feed/", "category": INTEL},
     {"name": "Cisco Talos", "url": "https://blog.talosintelligence.com/rss/", "category": INTEL},
     {"name": "Microsoft Security", "url": "https://www.microsoft.com/en-us/security/blog/feed/", "category": INTEL},
     {"name": "The DFIR Report", "url": "https://thedfirreport.com/feed/", "category": INTEL},
@@ -1705,9 +1716,10 @@ RSS_SOURCES = [
     {"name": "Elastic Security Labs", "url": "https://www.elastic.co/security-labs/rss/feed.xml",
      "category": INTEL, "taille_max": 12_000_000},
     {"name": "Recorded Future", "url": "https://www.recordedfuture.com/feed/", "category": INTEL},
-    {"name": "Red Canary", "url": "https://www.redcanary.com/blog/feed/", "category": INTEL},
+    {"name": "Zscaler ThreatLabz (Red Canary)",
+     "url": "https://www.zscaler.com/blogs/feeds/security-research", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
-    {"name": "Citizen Lab", "url": "https://citizenlab.ca/category/lab-news/feed/", "category": INTEL},
+    {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
     {"name": "CrowdStrike", "url": "https://www.crowdstrike.com/en-us/blog/feed", "category": INTEL},
     {"name": "Volexity", "url": "https://www.volexity.com/feed/", "category": INTEL},
@@ -1832,7 +1844,7 @@ SOURCE_WEIGHTS = {
     "CISA ICS Advisories": 3, "Kubernetes Blog": 2, "Malwarebytes Labs": 2,
     "AWS Security Blog": 2, "Snyk": 2, "Cloudflare Blog": 2,
     "HIPAA Journal": 2, "Objective-See": 2,
-    "WeLiveSecurity (ESET)": 2, "Cisco Talos": 3, "Microsoft Security": 2,
+    "Cisco Talos": 3, "Microsoft Security": 2,
     "The DFIR Report": 3, "SentinelOne Labs": 2,
     "Check Point Research": 3, "Rapid7": 2, "Proofpoint": 3,
     "Group-IB": 3, "IBM Security": 3, "ASEC (AhnLab)": 2,
@@ -1840,7 +1852,7 @@ SOURCE_WEIGHTS = {
     "Google Cloud Threat Intelligence": 3, "CrowdStrike": 2, "Volexity": 3,
     "NVISO Labs": 2, "PortSwigger Research": 1, "Hackmageddon": 1,
     "Elastic Security Labs": 2, "Sekoia": 2, "Recorded Future": 2,
-    "Red Canary": 2, "GreyNoise": 2, "Citizen Lab": 2,
+    "Zscaler ThreatLabz (Red Canary)": 2, "GreyNoise": 2, "Citizen Lab": 2,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,
@@ -4318,11 +4330,16 @@ def _cve_links_text(cve: str) -> str:
 
 
 def silent_sources(conn: sqlite3.Connection | None, today: datetime,
-                   days: int = 14, exclure: set[str] | None = None) -> list[tuple[str, int]]:
-    """Sources qui ont deja publie mais se taisent depuis `days` jours.
+                   days: int | None = None, exclure: set[str] | None = None
+                   ) -> list[tuple[str, int, int]]:
+    """Sources en retard sur leur cadence : (nom, age, cadence attendue).
 
     Un flux peut repondre parfaitement et ne plus rien contenir : un PSIRT qui change d'URL, un
     blog qui s'arrete. Le bandeau d'erreurs ne les voit pas, puisque techniquement tout va bien.
+
+    Le seuil n'est plus unique : chaque source a la cadence de sa categorie (`cadence_source`).
+    Un mensuel signale a quinze jours apprenait a ignorer le bandeau. `days` force le meme seuil
+    pour toutes les sources (mesure, tests).
 
     Seules les sources ayant au moins un article en base sont examinees : une source ajoutee
     recemment serait signalee a tort. `exclure` ecarte celles qui ont justement publie ou
@@ -4351,9 +4368,8 @@ def silent_sources(conn: sqlite3.Connection | None, today: datetime,
     # Une source retirée du code garde ses articles en base : sans ce filtre, elle resterait
     # signalée « muette » des mois après sa suppression.
     connues = {s["name"] for s in RSS_SOURCES}
-    # Un blog ne publie pas au rythme d'un PSIRT. Signaler Bellingcat au bout de quatorze jours
-    # apprend a ignorer le bandeau : les blogs ont donc leur propre delai, plus large.
-    seuils = {s["name"]: (SEUIL_SILENCE_BLOG if s.get("category") == BLOGS else days)
+    # La cadence vient de la categorie ; `days` la force pour toutes (mesure, tests).
+    seuils = {s["name"]: (days if days is not None else cadence_source(s))
               for s in RSS_SOURCES}
     exclues = exclure or set()
     muettes = []
@@ -4369,8 +4385,9 @@ def silent_sources(conn: sqlite3.Connection | None, today: datetime,
             age = (today.date() - datetime.fromisoformat(str(dernier)[:10]).date()).days
         except (TypeError, ValueError):
             continue
-        if age >= seuils.get(str(source), days):
-            muettes.append((str(source), age))
+        seuil = seuils.get(str(source), days if days is not None else CADENCE_PAR_DEFAUT)
+        if age >= seuil:
+            muettes.append((str(source), age, seuil))
     return sorted(muettes, key=lambda kv: -kv[1])
 
 
@@ -4512,8 +4529,9 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
     if silent:
         parts.append(
             '<p style="background:#fff3cd;padding:8px;border-radius:4px">🔇 Silent sources '
-            '(feed still answering, nothing new published): '
-            + e(", ".join(f"{nom} ({age} d)" for nom, age in silent[:10]))
+            '(feed still answering, beyond its expected cadence): '
+            + e(", ".join(f"{nom} ({age} j, cadence {cadence})"
+                          for nom, age, cadence in silent[:10]))
             + "</p>"
         )
     if source_states:
@@ -4762,8 +4780,9 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
     if errors:
         lines.append("Sources in error: " + " ; ".join(errors))
     if silent:
-        lines.append("Silent sources (feed still answering, nothing new published): "
-                     + ", ".join(f"{nom} ({age} d)" for nom, age in silent[:10]))
+        lines.append("Silent sources (feed still answering, beyond its expected cadence): "
+                     + ", ".join(f"{nom} ({age} d, cadence {cadence})"
+                                 for nom, age, cadence in silent[:10]))
     if source_states:
         morceaux = []
         for s in source_states[:10]:
@@ -5348,7 +5367,7 @@ def main() -> int:
                                if erreur or nb}
         silent = silent_sources(conn, now, exclure=actives_ou_en_erreur)
         if silent:
-            log.info("Silent sources: %s", ", ".join(f"{n} ({a}d)" for n, a in silent[:6]))
+            log.info("Silent sources: %s", ", ".join(f"{n} ({a}d/{c})" for n, a, c in silent[:6]))
         # État durable des sources : on écrit d'abord, puis on lit pour le bandeau.
         record_source_results(conn, SOURCE_RESULTS)
         if prune_orphan_sources(conn):

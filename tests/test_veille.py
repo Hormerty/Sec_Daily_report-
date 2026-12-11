@@ -1133,7 +1133,7 @@ def test_fetch_cvss_ferme_une_reponse_403():
 
 
 def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
-    """Un blog peut se taire deux mois sans etre en panne ; un avis, non."""
+    """Chaque categorie a sa cadence : un blog peut se taire deux mois, un avis non."""
     from datetime import datetime, timedelta
 
     base = sqlite3.connect(tmp_path / "articles.db")
@@ -1145,10 +1145,11 @@ def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
                  ("CERT-FR", (aujourd_hui - timedelta(days=30)).isoformat()))
     base.commit()
 
-    muettes = dict(veille.silent_sources(base, aujourd_hui))
+    muettes = {nom: (age, cadence) for nom, age, cadence
+               in veille.silent_sources(base, aujourd_hui)}
 
-    assert muettes.get("CERT-FR") == 30        # un avis muet depuis 30 jours se signale
-    assert "Bellingcat" not in muettes         # un blog, non : son delai est de 45 jours
+    assert muettes.get("CERT-FR") == (30, 14)  # un avis muet depuis 30 jours se signale
+    assert "Bellingcat" not in muettes         # un blog, non : sa cadence est de 45 jours
 
 def test_la_fraicheur_vient_du_flux_pas_de_nos_envois():
     """Un flux qui publie mais dont aucun article n'est retenu ne doit pas passer pour muet."""
@@ -1177,7 +1178,25 @@ def test_le_bandeau_silencieux_lit_la_fraicheur_des_flux(tmp_path):
 
     muettes = veille.silent_sources(base, datetime(2026, 11, 27))
 
-    assert "CERT-FR" not in dict(muettes)
+    assert "CERT-FR" not in {nom for nom, _, _ in muettes}
+
+
+def test_la_source_zscaler_red_canary_suit_le_blog_vivant():
+    """Red Canary a rejoint Zscaler : le vieux flux est fige, la recherche ThreatLabz publie."""
+    source = next(s for s in veille.RSS_SOURCES
+                  if s["name"] == "Zscaler ThreatLabz (Red Canary)")
+    assert source["url"] == "https://www.zscaler.com/blogs/feeds/security-research"
+    assert source["category"] == veille.INTEL
+
+
+def test_la_cadence_vient_de_la_categorie():
+    """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
+    assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14
+    assert veille.cadence_source({"name": "x", "category": veille.INTEL}) == 30
+    assert veille.cadence_source({"name": "x", "category": veille.BLOGS}) == \
+        veille.SEUIL_SILENCE_BLOG
+    assert veille.cadence_source({"name": "x"}) == 14
+    assert veille.cadence_source({"name": "x", "category": "inconnue"}) == 14
 
 
 def test_la_date_du_dernier_article_avance_a_chaque_run(tmp_path):

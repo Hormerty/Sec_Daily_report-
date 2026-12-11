@@ -337,3 +337,29 @@ curl -s  https://example.cert/feed/ | head   # <rss> or <feed>, with <item> or <
 A feed that answers `200 text/html` is a web page, not a feed. A feed declared on a site is
 usually visible in its source as `<link rel="alternate" type="application/rss+xml">`, even
 when no RSS icon is displayed.
+
+---
+
+## The eight feed lists examined on 11 December 2026
+
+Two thousand eight hundred and seventy-one feeds were probed across eight curated lists; **67 were
+kept** (they make the step from 131 to 198 sources). A list is a starting point, not a source:
+each candidate was checked for life, language, publisher and duplication before anything entered
+the code.
+
+| List | Entries | Already followed | Probed | Kept | Why the rest was refused |
+|---|---:|---:|---:|---:|---|
+| `iNadeemDev/cyber-threat-intel-rss-feeds` | 62 | 26 | 36 | 11 | 11 dead, 2 frozen, 4 errors; Cyber Security News and GBHackers refused as aggregators |
+| `zer0yu/CyberSecurityRSS` | 1 256 | 49 | 832 | 8 | 371 Chinese + 6 Cyrillic/Greek (not translatable), 456 frozen, 71 dead, 100 errors; model-written summaries refused |
+| `thehappydinoa/awesome-threat-intel-rss` | 96 | 32 | 64 | 3 | 28 dead, 8 frozen, 6 errors; HackRead, Anton, UpGuard refused |
+| `phretor/infosec-opml` | 807 | 87 | 720 | 22 | 301 frozen, 14 dead, 18 errors; duplicates under other hosts (Google Project Zero, Malwarebytes, Security Affairs) |
+| `cudeso/OPML-Security-Feeds` | 161 | 19 | 142 | 4 | 43 dead, 27 frozen, 25 errors; thisissecurity.net redirects to stormshield.com |
+| `ransomfeed/cyber-news` | 290 | 63 | 227 | 4 | 59 dead, 33 frozen, 12 errors; Cert.be duplicates CCB Belgique; Wordfence and Sucuri refused |
+| `dnlongen/Infosec-News` | 259 | 28 | 231 | 7 | 99 dead, 37 frozen, 29 errors; Outflank answers 403 over HTTPS |
+| `inneromost/CybeRSS` | 1 316 (721 in tiers 1–5) | 102 | 619 | 8 | 214 frozen, 38 dead, 8 errors; tier 7 is an archive of 444 dormant or broken feeds |
+
+Siemens ProductCERT came from the same pass: its RSS answers 403, its CSAF feed answers 200, so it
+became a collector rather than a feed (`collect_siemens`). Four other lists were examined and
+yielded nothing usable: a gist of 2015 (32 feeds, mostly dead; the Australian ACSC feeds answer
+403 or hang), kraloveckey's IOC catalogue (436 blocklists, no articles), BrewedIntel's mailing
+lists (email only), and kevcooper's index of awesome lists (no feeds at all).

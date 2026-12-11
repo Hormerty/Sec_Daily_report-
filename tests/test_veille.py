@@ -1233,6 +1233,27 @@ def test_les_vingt_deux_sources_phretor_sont_presentes():
     assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in avis | intel)
 
 
+def test_la_cadence_propre_d_une_source_prime():
+    """Une source peut poser sa cadence : MITRE sort deux versions d'ATT&CK par an."""
+    assert veille.cadence_source(
+        {"name": "MITRE ATT&CK", "category": veille.INTEL, "cadence_jours": 180}) == 180
+    assert veille.cadence_source(
+        {"name": "x", "category": veille.INTEL, "cadence_jours": 0}) == 30
+    assert veille.cadence_source({"name": "x", "category": veille.INTEL}) == 30
+
+
+def test_les_quatre_sources_cudeso_sont_presentes():
+    """Quatre sources retenues du depot cudeso, poids 2, et leurs cadences propres."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    for nom in ("Stormshield", "Detectify Labs", "AttackIQ", "MITRE ATT&CK"):
+        assert nom in sources, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+    assert sources["MITRE ATT&CK"].get("cadence_jours") == 180
+    assert sources["VirusTotal Blog"].get("cadence_jours") == 45
+    assert sources["Objective-See"].get("cadence_jours") == 45
+    assert sources["The DFIR Report"].get("cadence_jours") == 30
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

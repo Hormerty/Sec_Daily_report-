@@ -1207,6 +1207,16 @@ def test_les_huit_sources_zer0yu_sont_presentes():
     assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
 
 
+def test_les_trois_sources_thehappydinoa_sont_presentes():
+    """Trois sources retenues du depot thehappydinoa : CIS en avis, SOC Prime et 0patch en INTEL."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    assert sources["CIS Advisories"]["category"] == veille.ALERTS
+    assert sources["SOC Prime"]["category"] == veille.INTEL
+    assert sources["0patch Blog"]["category"] == veille.INTEL
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2
+               for nom in ("CIS Advisories", "SOC Prime", "0patch Blog"))
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

@@ -1615,6 +1615,7 @@ RSS_SOURCES = [
     {"name": "Microsoft MSRC", "url": "https://api.msrc.microsoft.com/update-guide/rss", "category": ALERTS, "max": 10},
     {"name": "Palo Alto Advisories", "url": "https://security.paloaltonetworks.com/rss.xml", "category": ALERTS},
     {"name": "Cisco PSIRT", "url": "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", "category": ALERTS},
+    {"name": "CIS Advisories", "url": "https://www.cisecurity.org/feed/advisories", "category": ALERTS},
     # Ivanti : un bulletin mensuel qui recense les correctifs par produit, sans CVE dans le
     # résumé du flux. Le titre est générique, le détail est dans la page liée. Il n'entre dans
     # le mode alerte que si « Ivanti » est dans le périmètre de l'utilisateur (nom de source).
@@ -1743,6 +1744,9 @@ RSS_SOURCES = [
     {"name": "InfoStealers", "url": "https://www.infostealers.com/learn-info-stealers/feed", "category": INTEL},
     {"name": "Kevin Beaumont (Medium)", "url": "https://medium.com/feed/@networksecurity", "category": INTEL},
     {"name": "Binary Ninja", "url": "https://binary.ninja/feed.xml", "category": INTEL},
+    # Trois sources retenues du depot thehappydinoa/awesome-threat-intel-rss (11 decembre 2026).
+    {"name": "SOC Prime", "url": "https://socprime.com/blog/feed/", "category": INTEL},
+    {"name": "0patch Blog", "url": "https://blog.0patch.com/feeds/posts/default", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
     {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
@@ -1883,6 +1887,7 @@ SOURCE_WEIGHTS = {
     "Darktrace": 2, "Morphisec": 2,
     "Trail of Bits": 2, "Quarkslab": 2, "Telekom Security": 2, "Praetorian": 2,
     "Fuzzing Labs": 2, "InfoStealers": 2, "Kevin Beaumont (Medium)": 2, "Binary Ninja": 2,
+    "CIS Advisories": 2, "SOC Prime": 2, "0patch Blog": 2,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,

@@ -1689,7 +1689,8 @@ RSS_SOURCES = [
     {"name": "Linux kernel CVE announcements",
      "url": "https://lore.kernel.org/linux-cve-announce/new.atom", "category": ALERTS},
     {"name": "Kaspersky ICS CERT", "url": "https://ics-cert.kaspersky.com/feed/", "category": ALERTS},
-    {"name": "RIA (Estonia)", "url": "https://www.ria.ee/en/news-feed/all/feed", "category": ALERTS},
+    {"name": "RIA (Estonia)", "url": "https://www.ria.ee/en/news-feed/all/feed", "category": ALERTS,
+     "country": "EE"},
     # Ivanti : un bulletin mensuel qui recense les correctifs par produit, sans CVE dans le
     # résumé du flux. Le titre est générique, le détail est dans la page liée. Il n'entre dans
     # le mode alerte que si « Ivanti » est dans le périmètre de l'utilisateur (nom de source).
@@ -1928,8 +1929,7 @@ def sources_alerte() -> tuple[dict, ...]:
 
 # Lien affiché derrière le nom d'une source : la racine de son site, jamais son flux RSS — ouvrir
 # du XML n'aurait aucun intérêt à l'écran.
-_SITE_ALIASES = {"feeds.feedburner.com": "https://thehackernews.com/",
-                 "wid.cert-bund.de": "https://www.bsi.bund.de/"}
+_SITE_ALIASES = {"wid.cert-bund.de": "https://www.bsi.bund.de/"}
 
 
 def _site_root(url: str) -> str:
@@ -1950,6 +1950,12 @@ SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
 SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 SOURCE_LINKS[SOURCE_GCP] = "https://docs.cloud.google.com/support/bulletins"
 SOURCE_LINKS[SOURCE_SIEMENS] = "https://cert-portal.siemens.com/productcert/"
+# Quatre sources vivent chez feedburner : le lien affiche doit mener a leur site, pas a celui
+# de The Hacker News (« feeds.feedburner.com » ne dit pas qui publie).
+SOURCE_LINKS["The Hacker News"] = "https://thehackernews.com/"
+SOURCE_LINKS["Chrome Releases"] = "https://chromereleases.googleblog.com/"
+SOURCE_LINKS["Mandiant (GTIG)"] = "https://www.mandiant.com/"
+SOURCE_LINKS["FourCore"] = "https://fourcore.io/"
 
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
@@ -3137,7 +3143,9 @@ def check_feeds(session: requests.Session | None = None) -> int:
     problems: list[str] = []
     for source in RSS_SOURCES:
         try:
-            response = fetch_feed(session, source["url"])
+            # Le plafond de la source, sinon « Tester les sources » declare Elastic morte
+            # alors que le run quotidien la lit (son flux pese 8,9 Mo).
+            response = fetch_feed(session, source["url"], plafond=source.get("taille_max"))
             feed = feedparser.parse(response.content)
             if not feed.entries:
                 problems.append(source["name"])
@@ -3450,18 +3458,26 @@ def collect_siemens(session: requests.Session, since: datetime):
         titre = str(entree.get("title") or "").strip() or identifiant
         if identifiant and identifiant not in titre:
             titre = f"{identifiant}: {titre}"
-        lien = ""
-        for candidat in entree.get("link") or []:
-            if isinstance(candidat, dict) and str(candidat.get("rel")) == "self":
-                lien = str(candidat.get("href") or "").strip()
-                break
+        # La page HTML de l'avis, pas le JSON CSAF : c'est elle qu'un lecteur peut ouvrir.
+        lien = (f"https://cert-portal.siemens.com/productcert/html/{identifiant.lower()}.html"
+                if identifiant else "")
         if not lien.startswith(("http://", "https://")):
-            lien = f"https://cert-portal.siemens.com/productcert/html/{identifiant.lower()}.html"
+            for candidat in entree.get("link") or []:
+                if isinstance(candidat, dict) and str(candidat.get("rel")) == "self":
+                    lien = str(candidat.get("href") or "").strip()
+                    break
+        if not lien.startswith(("http://", "https://")):
+            lien = "https://cert-portal.siemens.com/productcert/"
         resume = ""
         contenu = entree.get("summary")
         if isinstance(contenu, dict):
             resume = re.sub(r"\s+", " ", str(contenu.get("content") or "")).strip()
         cves = tuple(sorted(set(re.findall(r"CVE-\d{4}-\d{4,}", titre + " " + resume))))
+        # Sans ce calcul, l'avis restait a zero et le poids 3 de la source ne s'appliquait
+        # jamais : une SSA critique ne pouvait pas franchir le seuil d'alerte.
+        texte = f"{titre} {resume}"
+        score, _ = compute_criticality(texte)
+        score += SOURCE_WEIGHTS.get(SOURCE_SIEMENS, 0)
         articles.append(Article(
             source=SOURCE_SIEMENS,
             title=titre[:300],
@@ -3469,6 +3485,9 @@ def collect_siemens(session: requests.Session, since: datetime):
             date=date,
             category=ALERTS,
             detail=resume[:400],
+            tags=analyse_badges(texte, ()),
+            score=score,
+            severity=severity_badge(score),
             cves=cves,
         ))
     log.info("%s: %d articles", SOURCE_SIEMENS, len(articles))

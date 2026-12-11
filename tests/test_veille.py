@@ -492,9 +492,44 @@ def test_collect_siemens_lit_le_flux_csaf():
     assert articles[0].source == "Siemens ProductCERT"
     assert articles[0].cves == ("CVE-2026-1111",)
     assert articles[0].category == veille.ALERTS
-    assert articles[0].link.endswith("ssa-1.json")
-    # Une mise a jour d'avis compte : c'est la date la plus recente qui decide.
+    # Le lien mene a la page HTML de l'avis, pas au JSON CSAF.
+    assert articles[0].link.endswith("ssa-1.html")
     assert articles[1].link.endswith("ssa-3.html")
+    # Sans score, le poids 3 de la source ne s'appliquait pas et aucune SSA ne pouvait alerter.
+    assert articles[0].score >= veille.SOURCE_WEIGHTS[veille.SOURCE_SIEMENS]
+    assert articles[0].severity
+
+
+def test_check_feeds_transmet_le_plafond_de_la_source(monkeypatch):
+    """`--check-feeds` doit lire Elastic avec son plafond, sinon il la declare morte."""
+    appels = []
+
+    class Reponse:
+        content = b"<rss version='2.0'><channel><title>t</title></channel></rss>"
+
+    def faux_fetch(session, url, reader_only=False, plafond=None):
+        appels.append((url, plafond))
+        return Reponse()
+
+    monkeypatch.setattr(veille, "fetch_feed", faux_fetch)
+    monkeypatch.setattr(veille, "RSS_SOURCES", [
+        {"name": "Elastic Security Labs", "url": "https://exemple.test/elastic",
+         "category": veille.INTEL, "taille_max": 12_000_000},
+        {"name": "Autre source", "url": "https://exemple.test/autre", "category": veille.INTEL},
+    ])
+
+    veille.check_feeds(session=object())
+
+    assert appels == [("https://exemple.test/elastic", 12_000_000),
+                      ("https://exemple.test/autre", None)]
+
+
+def test_les_liens_de_source_ne_renvoient_pas_tous_vers_the_hacker_news():
+    """Quatre sources vivent chez feedburner : leur lien doit mener a leur propre site."""
+    assert veille.SOURCE_LINKS["The Hacker News"] == "https://thehackernews.com/"
+    assert veille.SOURCE_LINKS["FourCore"] == "https://fourcore.io/"
+    assert veille.SOURCE_LINKS["Mandiant (GTIG)"] == "https://www.mandiant.com/"
+    assert veille.SOURCE_LINKS["Chrome Releases"] == "https://chromereleases.googleblog.com/"
 
 
 def test_collect_siemens_signale_un_flux_illisible():

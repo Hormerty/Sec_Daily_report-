@@ -76,7 +76,7 @@ Exploit & CVE feeds   Sploitus, CVEfeed, oss-security, GitHub Advisory, Metasplo
 Ransomware            Ransomware.live, RansomLook, FrenchBreaches, Databreaches
 ```
 
-Collectors query APIs rather than feeds: **CISA KEV**, **GitHub Advisory**, **Ransomware.live**, **Have I Been Pwned**, **EUVD (ENISA)**, **Red Hat** (CVE API), **NVD** (23 vendors), **Metasploit** (newly armed modules, computed as a diff against the previous run), and **GCP** (security bulletins, dated from their own `Published:` field).
+Collectors query APIs rather than feeds: **CISA KEV**, **GitHub Advisory**, **Ransomware.live**, **Have I Been Pwned**, **EUVD (ENISA)**, **Red Hat** (CVE API), **NVD** (23 vendors), **Metasploit** (newly armed modules, computed as a diff against the previous run), **GCP** (security bulletins, dated from their own `Published:` field) and **Siemens ProductCERT** (CSAF feed — its RSS answers 403).
 
 Enrichment is cached and optional: **EPSS** from FIRST, **CVSS and the affected product** from the NVD CPE, and aggregate campaign statistics. A source that fails never blocks the report: it is listed in an amber banner, and a source that stops publishing is reported separately from one that answers with an error.
 

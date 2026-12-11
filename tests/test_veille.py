@@ -1328,7 +1328,26 @@ def test_les_quatre_sources_cudeso_sont_presentes():
     assert veille.cadence_source(sources["MITRE ATT&CK"]) == 180
     assert veille.cadence_source(sources["VirusTotal Blog"]) == 45
     assert veille.cadence_source(sources["Objective-See"]) == 60
-    assert veille.cadence_source(sources["The DFIR Report"]) == 30
+    assert veille.cadence_source(sources["The DFIR Report"]) == 365
+
+
+def test_une_source_dormante_ne_crie_plus_muette(tmp_path):
+    """DFIR (24 aout) et Embrace The Red (13 octobre) dorment : cadence d'un an, hors bandeau."""
+    from datetime import datetime, timedelta
+
+    base = sqlite3.connect(tmp_path / "articles.db")
+    base.execute("CREATE TABLE articles (source TEXT, vu_le TEXT)")
+    aujourd_hui = datetime(2026, 12, 11)
+    base.execute("INSERT INTO articles VALUES (?, ?)",
+                 ("The DFIR Report", (aujourd_hui - timedelta(days=109)).isoformat()))
+    base.execute("INSERT INTO articles VALUES (?, ?)",
+                 ("Embrace The Red", (aujourd_hui - timedelta(days=59)).isoformat()))
+    base.commit()
+
+    muettes = {nom for nom, _, _ in veille.silent_sources(base, aujourd_hui)}
+
+    assert "The DFIR Report" not in muettes
+    assert "Embrace The Red" not in muettes
 
 
 def test_la_table_des_cadences_ne_nomme_que_des_sources_vivantes():

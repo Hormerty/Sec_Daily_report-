@@ -1517,6 +1517,10 @@ CADENCE_PAR_DEFAUT = 14
 #: Seules les sources plus lentes que leur categorie figurent ici : baisser la cadence d'une
 #: source rapide ne ferait qu'ajouter des alertes. Mesure du 11 decembre 2026.
 CADENCE_SOURCES = {
+    # Dormantes depuis des mois (DFIR : 24 aout ; Embrace The Red : 13 octobre), gardees pour
+    # leurs archives : une cadence d'un an les sort du bandeau sans les retirer du code.
+    "The DFIR Report": 365,
+    "Embrace The Red": 365,
     "Apple Security Research": 180,
     "Detectify Labs": 90,
     "HP Wolf Security": 90,
@@ -1554,7 +1558,6 @@ CADENCE_SOURCES = {
     "Wired Security": 14,
     "MITRE ATT&CK": 180,
     "VirusTotal Blog": 45,
-    "The DFIR Report": 30,
     "Oracle Security Alerts": 60,
 }
 

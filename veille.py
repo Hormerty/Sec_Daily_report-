@@ -1583,6 +1583,8 @@ SOURCE_EUVD = "EUVD (ENISA)"
 SOURCE_REDHAT = "Red Hat (CVE)"
 SOURCE_NVD = "NVD (éditeurs)"
 SOURCE_METASPLOIT = "Metasploit (CVE armées)"
+SOURCE_SIEMENS = "Siemens ProductCERT"
+SIEMENS_CSAF = "https://cert-portal.siemens.com/productcert/csaf/ssa-feed-tlp-white.json"
 SOURCE_GCP = "GCP (bulletins)"
 #: Flux des bulletins de sécurité Google Cloud : securite uniquement, mais a part.
 #: Toutes les entrees partagent le meme `<updated>` (la reconstruction du flux), le titre est
@@ -1601,7 +1603,7 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
     SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
-    SOURCE_GCP,
+    SOURCE_GCP, SOURCE_SIEMENS,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -1917,6 +1919,7 @@ SOURCE_LINKS[SOURCE_REDHAT] = "https://access.redhat.com/security/"
 SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
 SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 SOURCE_LINKS[SOURCE_GCP] = "https://docs.cloud.google.com/support/bulletins"
+SOURCE_LINKS[SOURCE_SIEMENS] = "https://cert-portal.siemens.com/productcert/"
 
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
@@ -1989,6 +1992,10 @@ SOURCE_WEIGHTS = {
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,
     "Mastodon (infosec)": 1,
 }
+
+# Les avis OT de Siemens valent une alerte fournisseur : le flux RSS repond 403, mais le flux
+# CSAF publie le meme contenu en JSON.
+SOURCE_WEIGHTS[SOURCE_SIEMENS] = 3
 
 
 @dataclass
@@ -3361,6 +3368,74 @@ def collect_redhat(session: requests.Session, since: datetime):
             cves=(cve,),
         ))
     log.info("%s: %d articles", SOURCE_REDHAT, len(articles))
+    return articles, None
+
+
+def collect_siemens(session: requests.Session, since: datetime):
+    """Avis OT de Siemens, lus dans son flux CSAF (ROLIE JSON).
+
+    Le flux RSS de Siemens repond 403 depuis le 11 decembre 2026 ; le flux CSAF, lui, rend 200
+    et publie les memes avis : identifiant SSA, titre, resume et lien vers l'avis complet. Une
+    mise a jour d'avis porte une date `updated` recente : c'est la plus recente des deux dates
+    qui compte, sinon un avis corrige passerait inapercu.
+    """
+    try:
+        response = session.get(SIEMENS_CSAF, timeout=TIMEOUT, stream=True,
+                               headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+        _verifier(response)
+        donnees = _json_borne(response)
+        entrees = donnees["feed"]["entry"]
+        if not isinstance(entrees, list):
+            raise ValueError("invalid payload")
+    except (requests.RequestException, ValueError, AttributeError, KeyError, TypeError) as exc:
+        log.warning("%s: %s", SOURCE_SIEMENS, exc)
+        return [], f"{SOURCE_SIEMENS}: {_raison_courte(exc)}"
+
+    articles = []
+    for entree in entrees:
+        if not isinstance(entree, dict):
+            continue
+        identifiant = str(entree.get("id") or "").strip()
+        dates = []
+        for cle in ("published", "updated"):
+            brut = str(entree.get(cle) or "").strip()
+            if not brut:
+                continue
+            try:
+                quand = datetime.fromisoformat(brut.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            dates.append(quand if quand.tzinfo else quand.replace(tzinfo=timezone.utc))
+        if not dates:
+            continue
+        date = max(dates)
+        if date < since:
+            continue
+        titre = str(entree.get("title") or "").strip() or identifiant
+        if identifiant and identifiant not in titre:
+            titre = f"{identifiant}: {titre}"
+        lien = ""
+        for candidat in entree.get("link") or []:
+            if isinstance(candidat, dict) and str(candidat.get("rel")) == "self":
+                lien = str(candidat.get("href") or "").strip()
+                break
+        if not lien.startswith(("http://", "https://")):
+            lien = f"https://cert-portal.siemens.com/productcert/html/{identifiant.lower()}.html"
+        resume = ""
+        contenu = entree.get("summary")
+        if isinstance(contenu, dict):
+            resume = re.sub(r"\s+", " ", str(contenu.get("content") or "")).strip()
+        cves = tuple(sorted(set(re.findall(r"CVE-\d{4}-\d{4,}", titre + " " + resume))))
+        articles.append(Article(
+            source=SOURCE_SIEMENS,
+            title=titre[:300],
+            link=lien,
+            date=date,
+            category=ALERTS,
+            detail=resume[:400],
+            cves=cves,
+        ))
+    log.info("%s: %d articles", SOURCE_SIEMENS, len(articles))
     return articles, None
 
 
@@ -5413,6 +5488,11 @@ def main() -> int:
             log.exception("%s: unexpected failure", SOURCE_REDHAT)
             results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
         try:
+            results.append(collect_siemens(session, since))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("%s: unexpected failure", SOURCE_SIEMENS)
+            results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
+        try:
             results.append(collect_nvd_vendors(session, since))
         except Exception as exc:  # noqa: BLE001
             log.exception("%s: unexpected failure", SOURCE_NVD)
@@ -5896,6 +5976,11 @@ def main_alert() -> int:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s: unexpected failure", SOURCE_REDHAT)
         results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
+    try:
+        results.append(collect_siemens(session, since))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("%s: unexpected failure", SOURCE_SIEMENS)
+        results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
     try:
         results.append(collect_nvd_vendors(session, since))
     except Exception as exc:  # noqa: BLE001

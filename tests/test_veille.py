@@ -468,6 +468,47 @@ def test_l_irlande_est_collectee_sans_traduction():
 
 # --- Distributions Linux : Ubuntu (RSS) et Red Hat (API JSON) ----------------------------
 
+def test_collect_siemens_lit_le_flux_csaf():
+    """Le RSS de Siemens est en 403 ; le CSAF porte le meme contenu, en JSON ROLIE."""
+    depuis = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    charge = {"feed": {"entry": [
+        {"id": "SSA-1", "title": "Two Vulnerabilities in SIMATIC S7-1500",
+         "published": "2026-12-08T00:00:00Z", "updated": "2026-12-10T00:00:00Z",
+         "summary": {"content": "Siemens a corrige CVE-2026-1111."},
+         "link": [{"rel": "self",
+                   "href": "https://cert-portal.siemens.com/productcert/csaf/ssa-1.json"}]},
+        {"id": "SSA-2", "title": "Vieux avis", "published": "2025-01-01T00:00:00Z"},
+        {"id": "SSA-3", "title": "Avis corrige", "published": "2025-01-01T00:00:00Z",
+         "updated": "2026-12-10T00:00:00Z"},
+    ]}}
+
+    articles, erreur = veille.collect_siemens(_SessionFactice(charge), depuis)
+
+    assert erreur is None
+    assert [a.title for a in articles] == [
+        "SSA-1: Two Vulnerabilities in SIMATIC S7-1500",
+        "SSA-3: Avis corrige",
+    ]
+    assert articles[0].source == "Siemens ProductCERT"
+    assert articles[0].cves == ("CVE-2026-1111",)
+    assert articles[0].category == veille.ALERTS
+    assert articles[0].link.endswith("ssa-1.json")
+    # Une mise a jour d'avis compte : c'est la date la plus recente qui decide.
+    assert articles[1].link.endswith("ssa-3.html")
+
+
+def test_collect_siemens_signale_un_flux_illisible():
+    class _SessionEnPanne:
+        def get(self, *args, **kwargs):
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=15)")
+
+    articles, erreur = veille.collect_siemens(_SessionEnPanne(),
+                                              datetime(2026, 12, 9, tzinfo=timezone.utc))
+
+    assert articles == []
+    assert erreur == "Siemens ProductCERT: délai dépassé"
+
+
 def test_ubuntu_et_red_hat_sont_declares():
     """Aucune distribution n'était couverte, alors qu'elles portent les parcs serveurs."""
     ubuntu = next(s for s in veille.RSS_SOURCES if s["name"] == "Ubuntu (USN)")
@@ -839,7 +880,7 @@ def _collecteurs_appeles(fonction) -> set[str]:
 
 
 def test_chaque_collecteur_api_est_declare_dans_le_total():
-    """Neuf collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
+    """Dix collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
 
     C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
     figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
@@ -859,6 +900,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
         "collect_nvd_vendors": veille.SOURCE_NVD,
         "collect_ransomware_victims": veille.SOURCE_RANSOMWARE_API,
         "collect_redhat": veille.SOURCE_REDHAT,
+        "collect_siemens": veille.SOURCE_SIEMENS,
     }
     fonctions = {nom for nom in dir(veille) if nom.startswith("collect_")}
     fonctions -= {"collect_rss", "collect_source"}       # lectures de flux, pas des API
@@ -868,7 +910,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
     assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
-    # Les trois structures doivent décrire le même ensemble : 120 flux + 9 collecteurs.
+    # Les trois structures doivent décrire le même ensemble : flux + collecteurs.
     # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
     rss = {source["name"] for source in veille.RSS_SOURCES}
     declarees = rss | set(veille.EXTRA_SOURCE_NAMES)

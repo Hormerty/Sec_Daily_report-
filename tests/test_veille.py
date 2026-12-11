@@ -1333,6 +1333,17 @@ def test_les_sept_sources_dnlongen_sont_presentes():
     assert veille.cadence_source(sources["Oracle Security Alerts"]) == 60
 
 
+def test_les_huit_sources_cyberrss_sont_presentes():
+    """Huit sources retenues du depot CybeRSS, toutes en INTEL poids 2."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    noms = ("NetSPI", "FourCore", "Lenny Zeltser", "JerryGamblin", "ITRES Labs",
+            "it4sec", "cocomelonc", "CVE Program Blog")
+    for nom in noms:
+        assert nom in sources, nom
+        assert sources[nom]["category"] == veille.INTEL, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

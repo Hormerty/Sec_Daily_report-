@@ -1198,6 +1198,15 @@ def test_les_onze_sources_intel_ajoutees_sont_presentes():
     assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
 
 
+def test_les_huit_sources_zer0yu_sont_presentes():
+    """Huit sources retenues du depot zer0yu : recherche propre, en anglais, poids 2."""
+    noms = {"Trail of Bits", "Quarkslab", "Telekom Security", "Praetorian",
+            "Fuzzing Labs", "InfoStealers", "Kevin Beaumont (Medium)", "Binary Ninja"}
+    presentes = {s["name"] for s in veille.RSS_SOURCES}
+    assert noms <= presentes, sorted(noms - presentes)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

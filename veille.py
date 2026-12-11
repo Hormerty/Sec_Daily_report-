@@ -1732,6 +1732,17 @@ RSS_SOURCES = [
     {"name": "Forescout", "url": "https://www.forescout.com/feed/", "category": INTEL},
     {"name": "Darktrace", "url": "https://www.darktrace.com/blog/rss.xml", "category": INTEL},
     {"name": "Morphisec", "url": "https://www.morphisec.com/feed/?post_type=blog", "category": INTEL},
+    # Huit sources retenues apres examen du depot zer0yu/CyberSecurityRSS (11 decembre 2026) :
+    # recherche propre, en anglais, dates presentes. Les flux chinois et les agregateurs du
+    # depot sont ecartes (voir SOURCES.md).
+    {"name": "Trail of Bits", "url": "https://blog.trailofbits.com/feed/", "category": INTEL},
+    {"name": "Quarkslab", "url": "https://blog.quarkslab.com/feeds/all.rss.xml", "category": INTEL},
+    {"name": "Telekom Security", "url": "https://github.security.telekom.com/atom.xml", "category": INTEL},
+    {"name": "Praetorian", "url": "https://www.praetorian.com/blog/feed", "category": INTEL},
+    {"name": "Fuzzing Labs", "url": "https://webassembly-security.com/feed/", "category": INTEL},
+    {"name": "InfoStealers", "url": "https://www.infostealers.com/learn-info-stealers/feed", "category": INTEL},
+    {"name": "Kevin Beaumont (Medium)", "url": "https://medium.com/feed/@networksecurity", "category": INTEL},
+    {"name": "Binary Ninja", "url": "https://binary.ninja/feed.xml", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
     {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
@@ -1870,6 +1881,8 @@ SOURCE_WEIGHTS = {
     "Symantec (Broadcom)": 2, "HP Wolf Security": 2, "Moonlock": 2, "Silent Push": 2,
     "Cyble": 2, "SOCRadar": 2, "ThreatMon": 2, "Cofense": 2, "Forescout": 2,
     "Darktrace": 2, "Morphisec": 2,
+    "Trail of Bits": 2, "Quarkslab": 2, "Telekom Security": 2, "Praetorian": 2,
+    "Fuzzing Labs": 2, "InfoStealers": 2, "Kevin Beaumont (Medium)": 2, "Binary Ninja": 2,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,

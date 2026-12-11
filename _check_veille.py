@@ -380,6 +380,7 @@ with mock.patch.multiple(
     collect_hibp=lambda *a, **k: ([], None),
     collect_euvd=lambda *a, **k: ([], None),
     collect_gcp=lambda *a, **k: ([], None),
+    collect_siemens=lambda *a, **k: ([], None),
     collect_nvd_vendors=lambda *a, **k: ([], None),
     collect_metasploit_cves=lambda *a, **k: ([], None),
     fetch_mirage_stats=lambda *a, **k: {},
@@ -416,6 +417,7 @@ with mock.patch.multiple(
     collect_hibp=lambda *a, **k: ([], None),
     collect_euvd=lambda *a, **k: ([], None),
     collect_gcp=lambda *a, **k: ([], None),
+    collect_siemens=lambda *a, **k: ([], None),
     collect_redhat=lambda *a, **k: ([], None),
     collect_nvd_vendors=lambda *a, **k: ([], None),
     collect_metasploit_cves=lambda *a, **k: ([], None),
@@ -447,6 +449,7 @@ with mock.patch.multiple(
     collect_hibp=lambda *a, **k: ([], "Have I Been Pwned : boom"),
     collect_euvd=lambda *a, **k: ([], "EUVD (ENISA) : boom"),
     collect_gcp=lambda *a, **k: ([], None),
+    collect_siemens=lambda *a, **k: ([], None),
     collect_nvd_vendors=lambda *a, **k: ([], "NVD (éditeurs) : boom"),
     collect_metasploit_cves=lambda *a, **k: ([], "Metasploit (CVE armées) : boom"),
     fetch_mirage_stats=lambda *a, **k: {},
@@ -620,6 +623,7 @@ with tempfile.TemporaryDirectory() as dossier:
             collect_hibp=lambda *a, **k: ([], None),
             collect_euvd=lambda *a, **k: ([], None),
     collect_gcp=lambda *a, **k: ([], None),
+    collect_siemens=lambda *a, **k: ([], None),
             collect_nvd_vendors=lambda *a, **k: ([], None),
             collect_metasploit_cves=lambda *a, **k: ([], None),
             fetch_mirage_stats=lambda *a, **k: {},
@@ -758,9 +762,9 @@ with tempfile.TemporaryDirectory() as _dossier:
                 (lien, jour, source, "News", "t"))
         _conn.commit()
         _muettes = v.silent_sources(_conn, _auj)
-        assert (_nom_muet, 20) in _muettes, _muettes
-        assert all(nom != _nom_recent for nom, _ in _muettes), _muettes
-        assert all(nom != "Source Disparue" for nom, _ in _muettes), _muettes
+        assert any(nom == _nom_muet and age == 20 for nom, age, _ in _muettes), _muettes
+        assert all(nom != _nom_recent for nom, _, _ in _muettes), _muettes
+        assert all(nom != "Source Disparue" for nom, _, _ in _muettes), _muettes
         _html = v.render_html({}, [], None, [], [], max_articles=10, silent=_muettes)
         assert "Silent sources" in _html and _nom_muet in _html
     finally:
@@ -1085,7 +1089,8 @@ with tempfile.TemporaryDirectory() as _d_sil:
             ("https://s/9", (_auj_sil - timedelta(days=30)).date().isoformat(),
              _nom_sil, "News", "t"))
         _conn_sil.commit()
-        assert (_nom_sil, 30) in v.silent_sources(_conn_sil, _auj_sil), "devrait etre muette"
+        assert any(nom == _nom_sil and age == 30 for nom, age, _ in
+                   v.silent_sources(_conn_sil, _auj_sil)), "devrait etre muette"
         assert v.silent_sources(_conn_sil, _auj_sil, exclure={_nom_sil}) == [], \
             "une source active ne doit plus etre muette"
     finally:
@@ -1368,6 +1373,7 @@ with tempfile.TemporaryDirectory() as dossier:
             collect_hibp=lambda *a, **k: ([], None),
             collect_euvd=lambda *a, **k: ([], None),
     collect_gcp=lambda *a, **k: ([], None),
+    collect_siemens=lambda *a, **k: ([], None),
             collect_nvd_vendors=lambda *a, **k: ([], None),
             collect_metasploit_cves=lambda *a, **k: ([], None),
             fetch_mirage_stats=lambda *a, **k: {},

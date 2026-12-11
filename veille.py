@@ -1506,6 +1506,75 @@ NEWS = "News & Media"
 INTEL = "Threat Intelligence"
 BLOGS = "Blogs & OSINT"
 CATEGORY_ORDER = [ALERTS, DARKWEB, NEWS, INTEL, BLOGS]
+#: Cadence attendue par categorie, en jours : au-dela, une source est en retard, pas seulement
+#: lente. Un CERT publie quand il a un avis, une source d'intelligence environ une fois par
+#: mois ; un seuil unique a quinze jours criait « muette » sur les seconds (VirusTotal, 20 jours).
+CADENCE_JOURS = {ALERTS: 14, DARKWEB: 14, NEWS: 7, INTEL: 30, BLOGS: SEUIL_SILENCE_BLOG}
+CADENCE_PAR_DEFAUT = 14
+
+#: Cadence propre par source, en jours, quand la mesure la donne plus lente que sa categorie.
+#: Mesuree sur les intervalles des vingt derniers billets (1,5 x la mediane, arrondi superieur).
+#: Seules les sources plus lentes que leur categorie figurent ici : baisser la cadence d'une
+#: source rapide ne ferait qu'ajouter des alertes. Mesure du 11 decembre 2026.
+CADENCE_SOURCES = {
+    "Apple Security Research": 180,
+    "Detectify Labs": 90,
+    "HP Wolf Security": 90,
+    "Shielder": 90,
+    "Volexity": 90,
+    "Kevin Beaumont (Medium)": 60,
+    "Objective-See": 60,
+    "Ivanti Advisories": 45,
+    "Jenkins": 45,
+    "Embee Research": 45,
+    "JPCERT/CC": 30,
+    "NCSC-FI": 30,
+    "RIA (Estonia)": 30,
+    "Ars Technica (Security)": 30,
+    "BleepingComputer": 14,
+    "CNIL": 14,
+    "CSO Online": 14,
+    "CyberScoop": 14,
+    "Cybersecurity Dive": 14,
+    "Dark Reading": 14,
+    "Graham Cluley": 14,
+    "Help Net Security": 14,
+    "IT-Connect": 14,
+    "Infosecurity Magazine": 14,
+    "Krebs on Security": 14,
+    "Le Monde Informatique Sécurité": 14,
+    "Security Affairs": 14,
+    "Security.nl": 14,
+    "SecurityWeek": 14,
+    "TechCrunch (Security)": 14,
+    "The Hacker News": 14,
+    "The Record": 14,
+    "The Register": 14,
+    "UnderNews": 14,
+    "Wired Security": 14,
+    "MITRE ATT&CK": 180,
+    "VirusTotal Blog": 45,
+    "The DFIR Report": 30,
+    "Oracle Security Alerts": 60,
+}
+
+
+def cadence_source(source: dict) -> int:
+    """Jours attendus entre deux publications de cette source.
+
+    Trois niveaux : la table par source (`CADENCE_SOURCES`), puis un `cadence_jours` pose sur
+    l'entree, puis la cadence de la categorie. MITRE publie deux versions d'ATT&CK par an, la
+    signaler a trente jours serait un faux positif permanent.
+    """
+    nom = source.get("name")
+    if nom in CADENCE_SOURCES:
+        return CADENCE_SOURCES[nom]
+    propre = source.get("cadence_jours")
+    if isinstance(propre, int) and propre > 0:
+        return propre
+    return CADENCE_JOURS.get(source.get("category"), CADENCE_PAR_DEFAUT)
+
+
 SOURCE_RANSOMWARE_LIVE = "Ransomware.live"
 SOURCE_KEV = "CISA KEV"
 SOURCE_GITHUB = "GitHub Advisory"
@@ -1515,6 +1584,8 @@ SOURCE_EUVD = "EUVD (ENISA)"
 SOURCE_REDHAT = "Red Hat (CVE)"
 SOURCE_NVD = "NVD (éditeurs)"
 SOURCE_METASPLOIT = "Metasploit (CVE armées)"
+SOURCE_SIEMENS = "Siemens ProductCERT"
+SIEMENS_CSAF = "https://cert-portal.siemens.com/productcert/csaf/ssa-feed-tlp-white.json"
 SOURCE_GCP = "GCP (bulletins)"
 #: Flux des bulletins de sécurité Google Cloud : securite uniquement, mais a part.
 #: Toutes les entrees partagent le meme `<updated>` (la reconstruction du flux), le titre est
@@ -1533,7 +1604,7 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
     SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
-    SOURCE_GCP,
+    SOURCE_GCP, SOURCE_SIEMENS,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -1603,6 +1674,22 @@ RSS_SOURCES = [
     {"name": "Microsoft MSRC", "url": "https://api.msrc.microsoft.com/update-guide/rss", "category": ALERTS, "max": 10},
     {"name": "Palo Alto Advisories", "url": "https://security.paloaltonetworks.com/rss.xml", "category": ALERTS},
     {"name": "Cisco PSIRT", "url": "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", "category": ALERTS},
+    {"name": "CIS Advisories", "url": "https://www.cisecurity.org/feed/advisories", "category": ALERTS},
+    # Deux avis retenus du depot dnlongen/Infosec-News (11 decembre 2026).
+    {"name": "Splunk Security Announcements",
+     "url": "https://www.splunk.com/page/securityportal/rss", "category": ALERTS},
+    {"name": "Oracle Security Alerts",
+     "url": "https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml",
+     "category": ALERTS},
+    # Cinq avis et alertes retenus du depot phretor/infosec-opml (11 decembre 2026).
+    {"name": "Canadian Centre for Cyber Security",
+     "url": "https://cyber.gc.ca/webservice/en/rss/alerts", "category": ALERTS},
+    {"name": "NHS Digital Cyber Alerts",
+     "url": "https://digital.nhs.uk/feed/cyber-alerts-feed.xml", "category": ALERTS},
+    {"name": "Linux kernel CVE announcements",
+     "url": "https://lore.kernel.org/linux-cve-announce/new.atom", "category": ALERTS},
+    {"name": "Kaspersky ICS CERT", "url": "https://ics-cert.kaspersky.com/feed/", "category": ALERTS},
+    {"name": "RIA (Estonia)", "url": "https://www.ria.ee/en/news-feed/all/feed", "category": ALERTS},
     # Ivanti : un bulletin mensuel qui recense les correctifs par produit, sans CVE dans le
     # résumé du flux. Le titre est générique, le détail est dans la page liée. Il n'entre dans
     # le mode alerte que si « Ivanti » est dans le périmètre de l'utilisateur (nom de source).
@@ -1697,7 +1784,6 @@ RSS_SOURCES = [
     {"name": "Wiz", "url": "https://www.wiz.io/feed/rss.xml", "category": INTEL},
     {"name": "ReversingLabs", "url": "https://www.reversinglabs.com/blog/rss.xml", "category": INTEL},
     {"name": "watchTowr Labs", "url": "https://labs.watchtowr.com/rss/", "category": INTEL},
-    {"name": "WeLiveSecurity (ESET)", "url": "https://www.welivesecurity.com/en/rss/feed/", "category": INTEL},
     {"name": "Cisco Talos", "url": "https://blog.talosintelligence.com/rss/", "category": INTEL},
     {"name": "Microsoft Security", "url": "https://www.microsoft.com/en-us/security/blog/feed/", "category": INTEL},
     {"name": "The DFIR Report", "url": "https://thedfirreport.com/feed/", "category": INTEL},
@@ -1705,9 +1791,85 @@ RSS_SOURCES = [
     {"name": "Elastic Security Labs", "url": "https://www.elastic.co/security-labs/rss/feed.xml",
      "category": INTEL, "taille_max": 12_000_000},
     {"name": "Recorded Future", "url": "https://www.recordedfuture.com/feed/", "category": INTEL},
-    {"name": "Red Canary", "url": "https://www.redcanary.com/blog/feed/", "category": INTEL},
+    {"name": "Zscaler ThreatLabz (Red Canary)",
+     "url": "https://www.zscaler.com/blogs/feeds/security-research", "category": INTEL},
+    # Onze sources retenues apres examen du depot iNadeemDev/cyber-threat-intel-rss-feeds
+    # (11 decembre 2026) : vivantes, dates presentes, recherche propre. Les agregateurs
+    # (Cyber Security News, GBHackers) sont ecartes : ils recontrent les editeurs deja suivis.
+    {"name": "Symantec (Broadcom)", "url": "https://sed-cms.broadcom.com/rss/v1/blogs/rss.xml", "category": INTEL},
+    {"name": "HP Wolf Security", "url": "https://threatresearch.ext.hp.com/feed/", "category": INTEL},
+    {"name": "Moonlock", "url": "https://moonlock.com/feed", "category": INTEL},
+    {"name": "Silent Push", "url": "https://www.silentpush.com/feed/", "category": INTEL},
+    {"name": "Cyble", "url": "https://cyble.com/feed/", "category": INTEL},
+    {"name": "SOCRadar", "url": "https://socradar.io/feed/", "category": INTEL},
+    {"name": "ThreatMon", "url": "https://threatmon.io/feed/", "category": INTEL},
+    {"name": "Cofense", "url": "https://cofense.com/feed", "category": INTEL},
+    {"name": "Forescout", "url": "https://www.forescout.com/feed/", "category": INTEL},
+    {"name": "Darktrace", "url": "https://www.darktrace.com/blog/rss.xml", "category": INTEL},
+    {"name": "Morphisec", "url": "https://www.morphisec.com/feed/?post_type=blog", "category": INTEL},
+    # Huit sources retenues apres examen du depot zer0yu/CyberSecurityRSS (11 decembre 2026) :
+    # recherche propre, en anglais, dates presentes. Les flux chinois et les agregateurs du
+    # depot sont ecartes (voir SOURCES.md).
+    {"name": "Trail of Bits", "url": "https://blog.trailofbits.com/feed/", "category": INTEL},
+    {"name": "Quarkslab", "url": "https://blog.quarkslab.com/feeds/all.rss.xml", "category": INTEL},
+    {"name": "Telekom Security", "url": "https://github.security.telekom.com/atom.xml", "category": INTEL},
+    {"name": "Praetorian", "url": "https://www.praetorian.com/blog/feed", "category": INTEL},
+    {"name": "Fuzzing Labs", "url": "https://webassembly-security.com/feed/", "category": INTEL},
+    {"name": "InfoStealers", "url": "https://www.infostealers.com/learn-info-stealers/feed", "category": INTEL},
+    {"name": "Kevin Beaumont (Medium)", "url": "https://medium.com/feed/@networksecurity", "category": INTEL},
+    {"name": "Binary Ninja", "url": "https://binary.ninja/feed.xml", "category": INTEL},
+    # Trois sources retenues du depot thehappydinoa/awesome-threat-intel-rss (11 decembre 2026).
+    {"name": "SOC Prime", "url": "https://socprime.com/blog/feed/", "category": INTEL},
+    {"name": "0patch Blog", "url": "https://blog.0patch.com/feeds/posts/default", "category": INTEL},
+    # Dix-sept sources retenues du depot phretor/infosec-opml (11 decembre 2026).
+    {"name": "Flashpoint", "url": "https://flashpoint.io/blog/feed/", "category": INTEL},
+    {"name": "F5 Labs", "url": "https://www.f5.com/labs/rss-feeds/all.xml", "category": INTEL},
+    {"name": "SpecterOps", "url": "https://specterops.io/feed/", "category": INTEL},
+    {"name": "Datadog Security Labs", "url": "https://securitylabs.datadoghq.com/rss/feed.xml", "category": INTEL},
+    {"name": "WithSecure", "url": "https://www.withsecure.com/feed/", "category": INTEL},
+    {"name": "LevelBlue SpiderLabs", "url": "https://www.levelblue.com/blogs/spiderlabs-blog/rss.xml", "category": INTEL},
+    {"name": "Nextron Systems", "url": "https://www.nextron-systems.com/feed/", "category": INTEL},
+    {"name": "Adversa AI", "url": "https://adversa.ai/rss.xml", "category": INTEL},
+    {"name": "Apple Security Research", "url": "https://security.apple.com/blog/feed.rss", "category": INTEL},
+    {"name": "OpenSSF", "url": "https://openssf.org/feed/", "category": INTEL},
+    {"name": "Shielder", "url": "https://shielder.com/blog/feed/", "category": INTEL},
+    {"name": "SecureLayer7", "url": "https://blog.securelayer7.net/feed/", "category": INTEL},
+    {"name": "Uptycs", "url": "https://www.uptycs.com/blog/rss.xml", "category": INTEL},
+    {"name": "runZero", "url": "https://www.runzero.com/blog/index.xml", "category": INTEL},
+    {"name": "Embee Research", "url": "https://www.embeeresearch.io/rss/", "category": INTEL},
+    {"name": "Resecurity", "url": "https://www.resecurity.com/feed", "category": INTEL},
+    {"name": "Criminal IP", "url": "https://blog.criminalip.io/feed/", "category": INTEL},
+    # Quatre sources retenues du depot cudeso/OPML-Security-Feeds (11 decembre 2026).
+    {"name": "Stormshield", "url": "https://www.stormshield.com/feed/", "category": INTEL},
+    {"name": "Detectify Labs", "url": "https://labs.detectify.com/feed/atom/", "category": INTEL},
+    {"name": "AttackIQ", "url": "https://attackiq.com/blog/feed/", "category": INTEL},
+    # ATT&CK sort deux versions par an (avril et octobre) : cadence propre de 180 jours.
+    {"name": "MITRE ATT&CK", "url": "https://medium.com/feed/mitre-attack", "category": INTEL},
+    # Quatre sources retenues du depot ransomfeed/cyber-news (11 decembre 2026).
+    {"name": "TrustedSec", "url": "https://www.trustedsec.com/feed/", "category": INTEL},
+    {"name": "Bishop Fox", "url": "https://bishopfox.com/feeds/blog.rss", "category": INTEL},
+    {"name": "Compass Security", "url": "https://blog.compass-security.com/feed/", "category": INTEL},
+    {"name": "Embrace The Red", "url": "https://embracethered.com/blog/index.xml", "category": INTEL},
+    # Cinq sources retenues du depot dnlongen/Infosec-News (11 decembre 2026).
+    {"name": "Huntress", "url": "https://www.huntress.com/blog/rss.xml", "category": INTEL},
+    {"name": "Fortinet Threat Research",
+     "url": "https://feeds.fortinet.com/fortinet/blog/threat-research", "category": INTEL},
+    {"name": "Didier Stevens", "url": "https://blog.didierstevens.com/feed/", "category": INTEL},
+    {"name": "Windows Incident Response",
+     "url": "https://windowsir.blogspot.com/feeds/posts/default", "category": INTEL},
+    {"name": "Cyber Threat Alliance",
+     "url": "https://www.cyberthreatalliance.org/feed/", "category": INTEL},
+    # Huit sources retenues du depot inneromost/CybeRSS (11 decembre 2026).
+    {"name": "NetSPI", "url": "https://www.netspi.com/feed/", "category": INTEL},
+    {"name": "FourCore", "url": "https://feeds.feedburner.com/fourcore/84qwrnfiny4", "category": INTEL},
+    {"name": "Lenny Zeltser", "url": "https://zeltser.com/feed/", "category": INTEL},
+    {"name": "JerryGamblin", "url": "https://jerrygamblin.com/feed/", "category": INTEL},
+    {"name": "ITRES Labs", "url": "https://labs.itresit.es/feed/", "category": INTEL},
+    {"name": "it4sec", "url": "https://it4sec.substack.com/feed", "category": INTEL},
+    {"name": "cocomelonc", "url": "https://cocomelonc.github.io/feed.xml", "category": INTEL},
+    {"name": "CVE Program Blog", "url": "https://medium.com/feed/@cve_program", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
-    {"name": "Citizen Lab", "url": "https://citizenlab.ca/category/lab-news/feed/", "category": INTEL},
+    {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},
     {"name": "CrowdStrike", "url": "https://www.crowdstrike.com/en-us/blog/feed", "category": INTEL},
     {"name": "Volexity", "url": "https://www.volexity.com/feed/", "category": INTEL},
@@ -1787,6 +1949,7 @@ SOURCE_LINKS[SOURCE_REDHAT] = "https://access.redhat.com/security/"
 SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
 SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 SOURCE_LINKS[SOURCE_GCP] = "https://docs.cloud.google.com/support/bulletins"
+SOURCE_LINKS[SOURCE_SIEMENS] = "https://cert-portal.siemens.com/productcert/"
 
 # Pondération des sources (idée reprise de CyberWatch) : 3 = autorité, 2 = recherche,
 # 1 = actualité, 0 = blog/OSINT. Le score final est ajusté dans collect_rss.
@@ -1832,7 +1995,7 @@ SOURCE_WEIGHTS = {
     "CISA ICS Advisories": 3, "Kubernetes Blog": 2, "Malwarebytes Labs": 2,
     "AWS Security Blog": 2, "Snyk": 2, "Cloudflare Blog": 2,
     "HIPAA Journal": 2, "Objective-See": 2,
-    "WeLiveSecurity (ESET)": 2, "Cisco Talos": 3, "Microsoft Security": 2,
+    "Cisco Talos": 3, "Microsoft Security": 2,
     "The DFIR Report": 3, "SentinelOne Labs": 2,
     "Check Point Research": 3, "Rapid7": 2, "Proofpoint": 3,
     "Group-IB": 3, "IBM Security": 3, "ASEC (AhnLab)": 2,
@@ -1840,12 +2003,35 @@ SOURCE_WEIGHTS = {
     "Google Cloud Threat Intelligence": 3, "CrowdStrike": 2, "Volexity": 3,
     "NVISO Labs": 2, "PortSwigger Research": 1, "Hackmageddon": 1,
     "Elastic Security Labs": 2, "Sekoia": 2, "Recorded Future": 2,
-    "Red Canary": 2, "GreyNoise": 2, "Citizen Lab": 2,
+    "Zscaler ThreatLabz (Red Canary)": 2, "GreyNoise": 2, "Citizen Lab": 2,
+    "Symantec (Broadcom)": 2, "HP Wolf Security": 2, "Moonlock": 2, "Silent Push": 2,
+    "Cyble": 2, "SOCRadar": 2, "ThreatMon": 2, "Cofense": 2, "Forescout": 2,
+    "Darktrace": 2, "Morphisec": 2,
+    "Trail of Bits": 2, "Quarkslab": 2, "Telekom Security": 2, "Praetorian": 2,
+    "Fuzzing Labs": 2, "InfoStealers": 2, "Kevin Beaumont (Medium)": 2, "Binary Ninja": 2,
+    "CIS Advisories": 2, "SOC Prime": 2, "0patch Blog": 2,
+    "Canadian Centre for Cyber Security": 2, "NHS Digital Cyber Alerts": 2,
+    "Linux kernel CVE announcements": 2, "Kaspersky ICS CERT": 2, "RIA (Estonia)": 2,
+    "Flashpoint": 2, "F5 Labs": 2, "SpecterOps": 2, "Datadog Security Labs": 2,
+    "WithSecure": 2, "LevelBlue SpiderLabs": 2, "Nextron Systems": 2, "Adversa AI": 2,
+    "Apple Security Research": 2, "OpenSSF": 2, "Shielder": 2, "SecureLayer7": 2,
+    "Uptycs": 2, "runZero": 2, "Embee Research": 2, "Resecurity": 2, "Criminal IP": 2,
+    "Stormshield": 2, "Detectify Labs": 2, "AttackIQ": 2, "MITRE ATT&CK": 2,
+    "TrustedSec": 2, "Bishop Fox": 2, "Compass Security": 2, "Embrace The Red": 2,
+    "Huntress": 2, "Fortinet Threat Research": 2, "Didier Stevens": 2,
+    "Windows Incident Response": 2, "Cyber Threat Alliance": 2,
+    "Splunk Security Announcements": 3, "Oracle Security Alerts": 3,
+    "NetSPI": 2, "FourCore": 2, "Lenny Zeltser": 2, "JerryGamblin": 2,
+    "ITRES Labs": 2, "it4sec": 2, "cocomelonc": 2, "CVE Program Blog": 2,
     "Zataz": 1, 
     "Bellingcat": 1, "Risky Business": 2, "Troy Hunt": 2,
     "Schneier on Security": 1, "DoublePulsar": 2, "Pen Test Partners": 1,
     "Mastodon (infosec)": 1,
 }
+
+# Les avis OT de Siemens valent une alerte fournisseur : le flux RSS repond 403, mais le flux
+# CSAF publie le meme contenu en JSON.
+SOURCE_WEIGHTS[SOURCE_SIEMENS] = 3
 
 
 @dataclass
@@ -3221,6 +3407,74 @@ def collect_redhat(session: requests.Session, since: datetime):
     return articles, None
 
 
+def collect_siemens(session: requests.Session, since: datetime):
+    """Avis OT de Siemens, lus dans son flux CSAF (ROLIE JSON).
+
+    Le flux RSS de Siemens repond 403 depuis le 11 decembre 2026 ; le flux CSAF, lui, rend 200
+    et publie les memes avis : identifiant SSA, titre, resume et lien vers l'avis complet. Une
+    mise a jour d'avis porte une date `updated` recente : c'est la plus recente des deux dates
+    qui compte, sinon un avis corrige passerait inapercu.
+    """
+    try:
+        response = session.get(SIEMENS_CSAF, timeout=TIMEOUT, stream=True,
+                               headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+        _verifier(response)
+        donnees = _json_borne(response)
+        entrees = donnees["feed"]["entry"]
+        if not isinstance(entrees, list):
+            raise ValueError("invalid payload")
+    except (requests.RequestException, ValueError, AttributeError, KeyError, TypeError) as exc:
+        log.warning("%s: %s", SOURCE_SIEMENS, exc)
+        return [], f"{SOURCE_SIEMENS}: {_raison_courte(exc)}"
+
+    articles = []
+    for entree in entrees:
+        if not isinstance(entree, dict):
+            continue
+        identifiant = str(entree.get("id") or "").strip()
+        dates = []
+        for cle in ("published", "updated"):
+            brut = str(entree.get(cle) or "").strip()
+            if not brut:
+                continue
+            try:
+                quand = datetime.fromisoformat(brut.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            dates.append(quand if quand.tzinfo else quand.replace(tzinfo=timezone.utc))
+        if not dates:
+            continue
+        date = max(dates)
+        if date < since:
+            continue
+        titre = str(entree.get("title") or "").strip() or identifiant
+        if identifiant and identifiant not in titre:
+            titre = f"{identifiant}: {titre}"
+        lien = ""
+        for candidat in entree.get("link") or []:
+            if isinstance(candidat, dict) and str(candidat.get("rel")) == "self":
+                lien = str(candidat.get("href") or "").strip()
+                break
+        if not lien.startswith(("http://", "https://")):
+            lien = f"https://cert-portal.siemens.com/productcert/html/{identifiant.lower()}.html"
+        resume = ""
+        contenu = entree.get("summary")
+        if isinstance(contenu, dict):
+            resume = re.sub(r"\s+", " ", str(contenu.get("content") or "")).strip()
+        cves = tuple(sorted(set(re.findall(r"CVE-\d{4}-\d{4,}", titre + " " + resume))))
+        articles.append(Article(
+            source=SOURCE_SIEMENS,
+            title=titre[:300],
+            link=lien,
+            date=date,
+            category=ALERTS,
+            detail=resume[:400],
+            cves=cves,
+        ))
+    log.info("%s: %d articles", SOURCE_SIEMENS, len(articles))
+    return articles, None
+
+
 def _bulletin_gcp(entree: dict) -> dict | None:
     """Date réelle, sévérité, résumé et CVE d'un bulletin, lus dans son HTML.
 
@@ -4318,11 +4572,16 @@ def _cve_links_text(cve: str) -> str:
 
 
 def silent_sources(conn: sqlite3.Connection | None, today: datetime,
-                   days: int = 14, exclure: set[str] | None = None) -> list[tuple[str, int]]:
-    """Sources qui ont deja publie mais se taisent depuis `days` jours.
+                   days: int | None = None, exclure: set[str] | None = None
+                   ) -> list[tuple[str, int, int]]:
+    """Sources en retard sur leur cadence : (nom, age, cadence attendue).
 
     Un flux peut repondre parfaitement et ne plus rien contenir : un PSIRT qui change d'URL, un
     blog qui s'arrete. Le bandeau d'erreurs ne les voit pas, puisque techniquement tout va bien.
+
+    Le seuil n'est plus unique : chaque source a la cadence de sa categorie (`cadence_source`).
+    Un mensuel signale a quinze jours apprenait a ignorer le bandeau. `days` force le meme seuil
+    pour toutes les sources (mesure, tests).
 
     Seules les sources ayant au moins un article en base sont examinees : une source ajoutee
     recemment serait signalee a tort. `exclure` ecarte celles qui ont justement publie ou
@@ -4351,9 +4610,8 @@ def silent_sources(conn: sqlite3.Connection | None, today: datetime,
     # Une source retirée du code garde ses articles en base : sans ce filtre, elle resterait
     # signalée « muette » des mois après sa suppression.
     connues = {s["name"] for s in RSS_SOURCES}
-    # Un blog ne publie pas au rythme d'un PSIRT. Signaler Bellingcat au bout de quatorze jours
-    # apprend a ignorer le bandeau : les blogs ont donc leur propre delai, plus large.
-    seuils = {s["name"]: (SEUIL_SILENCE_BLOG if s.get("category") == BLOGS else days)
+    # La cadence vient de la categorie ; `days` la force pour toutes (mesure, tests).
+    seuils = {s["name"]: (days if days is not None else cadence_source(s))
               for s in RSS_SOURCES}
     exclues = exclure or set()
     muettes = []
@@ -4369,8 +4627,9 @@ def silent_sources(conn: sqlite3.Connection | None, today: datetime,
             age = (today.date() - datetime.fromisoformat(str(dernier)[:10]).date()).days
         except (TypeError, ValueError):
             continue
-        if age >= seuils.get(str(source), days):
-            muettes.append((str(source), age))
+        seuil = seuils.get(str(source), days if days is not None else CADENCE_PAR_DEFAUT)
+        if age >= seuil:
+            muettes.append((str(source), age, seuil))
     return sorted(muettes, key=lambda kv: -kv[1])
 
 
@@ -4512,8 +4771,9 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
     if silent:
         parts.append(
             '<p style="background:#fff3cd;padding:8px;border-radius:4px">🔇 Silent sources '
-            '(feed still answering, nothing new published): '
-            + e(", ".join(f"{nom} ({age} d)" for nom, age in silent[:10]))
+            '(feed still answering, beyond its expected cadence): '
+            + e(", ".join(f"{nom} ({age} j, cadence {cadence})"
+                          for nom, age, cadence in silent[:10]))
             + "</p>"
         )
     if source_states:
@@ -4762,8 +5022,9 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
     if errors:
         lines.append("Sources in error: " + " ; ".join(errors))
     if silent:
-        lines.append("Silent sources (feed still answering, nothing new published): "
-                     + ", ".join(f"{nom} ({age} d)" for nom, age in silent[:10]))
+        lines.append("Silent sources (feed still answering, beyond its expected cadence): "
+                     + ", ".join(f"{nom} ({age} d, cadence {cadence})"
+                                 for nom, age, cadence in silent[:10]))
     if source_states:
         morceaux = []
         for s in source_states[:10]:
@@ -5263,6 +5524,11 @@ def main() -> int:
             log.exception("%s: unexpected failure", SOURCE_REDHAT)
             results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
         try:
+            results.append(collect_siemens(session, since))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("%s: unexpected failure", SOURCE_SIEMENS)
+            results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
+        try:
             results.append(collect_nvd_vendors(session, since))
         except Exception as exc:  # noqa: BLE001
             log.exception("%s: unexpected failure", SOURCE_NVD)
@@ -5348,7 +5614,7 @@ def main() -> int:
                                if erreur or nb}
         silent = silent_sources(conn, now, exclure=actives_ou_en_erreur)
         if silent:
-            log.info("Silent sources: %s", ", ".join(f"{n} ({a}d)" for n, a in silent[:6]))
+            log.info("Silent sources: %s", ", ".join(f"{n} ({a}d/{c})" for n, a, c in silent[:6]))
         # État durable des sources : on écrit d'abord, puis on lit pour le bandeau.
         record_source_results(conn, SOURCE_RESULTS)
         if prune_orphan_sources(conn):
@@ -5746,6 +6012,11 @@ def main_alert() -> int:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s: unexpected failure", SOURCE_REDHAT)
         results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
+    try:
+        results.append(collect_siemens(session, since))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("%s: unexpected failure", SOURCE_SIEMENS)
+        results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
     try:
         results.append(collect_nvd_vendors(session, since))
     except Exception as exc:  # noqa: BLE001

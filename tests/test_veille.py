@@ -468,6 +468,47 @@ def test_l_irlande_est_collectee_sans_traduction():
 
 # --- Distributions Linux : Ubuntu (RSS) et Red Hat (API JSON) ----------------------------
 
+def test_collect_siemens_lit_le_flux_csaf():
+    """Le RSS de Siemens est en 403 ; le CSAF porte le meme contenu, en JSON ROLIE."""
+    depuis = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    charge = {"feed": {"entry": [
+        {"id": "SSA-1", "title": "Two Vulnerabilities in SIMATIC S7-1500",
+         "published": "2026-12-08T00:00:00Z", "updated": "2026-12-10T00:00:00Z",
+         "summary": {"content": "Siemens a corrige CVE-2026-1111."},
+         "link": [{"rel": "self",
+                   "href": "https://cert-portal.siemens.com/productcert/csaf/ssa-1.json"}]},
+        {"id": "SSA-2", "title": "Vieux avis", "published": "2025-01-01T00:00:00Z"},
+        {"id": "SSA-3", "title": "Avis corrige", "published": "2025-01-01T00:00:00Z",
+         "updated": "2026-12-10T00:00:00Z"},
+    ]}}
+
+    articles, erreur = veille.collect_siemens(_SessionFactice(charge), depuis)
+
+    assert erreur is None
+    assert [a.title for a in articles] == [
+        "SSA-1: Two Vulnerabilities in SIMATIC S7-1500",
+        "SSA-3: Avis corrige",
+    ]
+    assert articles[0].source == "Siemens ProductCERT"
+    assert articles[0].cves == ("CVE-2026-1111",)
+    assert articles[0].category == veille.ALERTS
+    assert articles[0].link.endswith("ssa-1.json")
+    # Une mise a jour d'avis compte : c'est la date la plus recente qui decide.
+    assert articles[1].link.endswith("ssa-3.html")
+
+
+def test_collect_siemens_signale_un_flux_illisible():
+    class _SessionEnPanne:
+        def get(self, *args, **kwargs):
+            raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=15)")
+
+    articles, erreur = veille.collect_siemens(_SessionEnPanne(),
+                                              datetime(2026, 12, 9, tzinfo=timezone.utc))
+
+    assert articles == []
+    assert erreur == "Siemens ProductCERT: délai dépassé"
+
+
 def test_ubuntu_et_red_hat_sont_declares():
     """Aucune distribution n'était couverte, alors qu'elles portent les parcs serveurs."""
     ubuntu = next(s for s in veille.RSS_SOURCES if s["name"] == "Ubuntu (USN)")
@@ -839,7 +880,7 @@ def _collecteurs_appeles(fonction) -> set[str]:
 
 
 def test_chaque_collecteur_api_est_declare_dans_le_total():
-    """Neuf collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
+    """Dix collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
 
     C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
     figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
@@ -859,6 +900,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
         "collect_nvd_vendors": veille.SOURCE_NVD,
         "collect_ransomware_victims": veille.SOURCE_RANSOMWARE_API,
         "collect_redhat": veille.SOURCE_REDHAT,
+        "collect_siemens": veille.SOURCE_SIEMENS,
     }
     fonctions = {nom for nom in dir(veille) if nom.startswith("collect_")}
     fonctions -= {"collect_rss", "collect_source"}       # lectures de flux, pas des API
@@ -868,7 +910,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
     # Egalite, pas inclusion : un nom declare sans collecteur compterait une source fantome.
     assert set(collecteurs.values()) == set(veille.EXTRA_SOURCE_NAMES)
     assert veille.EXTRA_SOURCES == len(collecteurs)
-    # Les trois structures doivent décrire le même ensemble : 120 flux + 9 collecteurs.
+    # Les trois structures doivent décrire le même ensemble : flux + collecteurs.
     # « CERT-FR avis » traînait dans SOURCE_WEIGHTS sans source correspondante.
     rss = {source["name"] for source in veille.RSS_SOURCES}
     declarees = rss | set(veille.EXTRA_SOURCE_NAMES)
@@ -1133,7 +1175,7 @@ def test_fetch_cvss_ferme_une_reponse_403():
 
 
 def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
-    """Un blog peut se taire deux mois sans etre en panne ; un avis, non."""
+    """Chaque categorie a sa cadence : un blog peut se taire deux mois, un avis non."""
     from datetime import datetime, timedelta
 
     base = sqlite3.connect(tmp_path / "articles.db")
@@ -1145,10 +1187,11 @@ def test_les_blogs_ont_un_delai_de_silence_plus_large(tmp_path):
                  ("CERT-FR", (aujourd_hui - timedelta(days=30)).isoformat()))
     base.commit()
 
-    muettes = dict(veille.silent_sources(base, aujourd_hui))
+    muettes = {nom: (age, cadence) for nom, age, cadence
+               in veille.silent_sources(base, aujourd_hui)}
 
-    assert muettes.get("CERT-FR") == 30        # un avis muet depuis 30 jours se signale
-    assert "Bellingcat" not in muettes         # un blog, non : son delai est de 45 jours
+    assert muettes.get("CERT-FR") == (30, 14)  # un avis muet depuis 30 jours se signale
+    assert "Bellingcat" not in muettes         # un blog, non : sa cadence est de 45 jours
 
 def test_la_fraicheur_vient_du_flux_pas_de_nos_envois():
     """Un flux qui publie mais dont aucun article n'est retenu ne doit pas passer pour muet."""
@@ -1177,7 +1220,138 @@ def test_le_bandeau_silencieux_lit_la_fraicheur_des_flux(tmp_path):
 
     muettes = veille.silent_sources(base, datetime(2026, 11, 27))
 
-    assert "CERT-FR" not in dict(muettes)
+    assert "CERT-FR" not in {nom for nom, _, _ in muettes}
+
+
+def test_la_source_zscaler_red_canary_suit_le_blog_vivant():
+    """Red Canary a rejoint Zscaler : le vieux flux est fige, la recherche ThreatLabz publie."""
+    source = next(s for s in veille.RSS_SOURCES
+                  if s["name"] == "Zscaler ThreatLabz (Red Canary)")
+    assert source["url"] == "https://www.zscaler.com/blogs/feeds/security-research"
+    assert source["category"] == veille.INTEL
+
+
+def test_les_onze_sources_intel_ajoutees_sont_presentes():
+    """Onze sources retenues du depot iNadeemDev : vivantes, recherche propre, poids 2."""
+    noms = {"Symantec (Broadcom)", "HP Wolf Security", "Moonlock", "Silent Push", "Cyble",
+            "SOCRadar", "ThreatMon", "Cofense", "Forescout", "Darktrace", "Morphisec"}
+    presentes = {s["name"] for s in veille.RSS_SOURCES}
+    assert noms <= presentes, sorted(noms - presentes)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
+
+
+def test_les_huit_sources_zer0yu_sont_presentes():
+    """Huit sources retenues du depot zer0yu : recherche propre, en anglais, poids 2."""
+    noms = {"Trail of Bits", "Quarkslab", "Telekom Security", "Praetorian",
+            "Fuzzing Labs", "InfoStealers", "Kevin Beaumont (Medium)", "Binary Ninja"}
+    presentes = {s["name"] for s in veille.RSS_SOURCES}
+    assert noms <= presentes, sorted(noms - presentes)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
+
+
+def test_les_trois_sources_thehappydinoa_sont_presentes():
+    """Trois sources retenues du depot thehappydinoa : CIS en avis, SOC Prime et 0patch en INTEL."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    assert sources["CIS Advisories"]["category"] == veille.ALERTS
+    assert sources["SOC Prime"]["category"] == veille.INTEL
+    assert sources["0patch Blog"]["category"] == veille.INTEL
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2
+               for nom in ("CIS Advisories", "SOC Prime", "0patch Blog"))
+
+
+def test_les_vingt_deux_sources_phretor_sont_presentes():
+    """Vingt-deux sources retenues du depot phretor : cinq en avis, dix-sept en INTEL."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    avis = {"Canadian Centre for Cyber Security", "NHS Digital Cyber Alerts",
+            "Linux kernel CVE announcements", "Kaspersky ICS CERT", "RIA (Estonia)"}
+    intel = {"Flashpoint", "F5 Labs", "SpecterOps", "Datadog Security Labs", "WithSecure",
+             "LevelBlue SpiderLabs", "Nextron Systems", "Adversa AI", "Apple Security Research",
+             "OpenSSF", "Shielder", "SecureLayer7", "Uptycs", "runZero", "Embee Research",
+             "Resecurity", "Criminal IP"}
+    manquantes = (avis | intel) - set(sources)
+    assert not manquantes, sorted(manquantes)
+    assert all(sources[nom]["category"] == veille.ALERTS for nom in avis)
+    assert all(sources[nom]["category"] == veille.INTEL for nom in intel)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in avis | intel)
+
+
+def test_la_cadence_propre_d_une_source_prime():
+    """Une source peut poser sa cadence : MITRE sort deux versions d'ATT&CK par an."""
+    assert veille.cadence_source(
+        {"name": "MITRE ATT&CK", "category": veille.INTEL, "cadence_jours": 180}) == 180
+    assert veille.cadence_source(
+        {"name": "x", "category": veille.INTEL, "cadence_jours": 0}) == 30
+    assert veille.cadence_source({"name": "x", "category": veille.INTEL}) == 30
+
+
+def test_les_quatre_sources_cudeso_sont_presentes():
+    """Quatre sources retenues du depot cudeso, poids 2, et leurs cadences propres."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    for nom in ("Stormshield", "Detectify Labs", "AttackIQ", "MITRE ATT&CK"):
+        assert nom in sources, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+    assert veille.cadence_source(sources["MITRE ATT&CK"]) == 180
+    assert veille.cadence_source(sources["VirusTotal Blog"]) == 45
+    assert veille.cadence_source(sources["Objective-See"]) == 60
+    assert veille.cadence_source(sources["The DFIR Report"]) == 30
+
+
+def test_la_table_des_cadences_ne_nomme_que_des_sources_vivantes():
+    """Une faute de frappe dans la table ne doit pas passer inapercue."""
+    connues = {s["name"] for s in veille.RSS_SOURCES}
+    inconnues = set(veille.CADENCE_SOURCES) - connues
+    assert not inconnues, sorted(inconnues)
+    assert all(isinstance(valeur, int) and 1 <= valeur <= 365
+               for valeur in veille.CADENCE_SOURCES.values())
+    # Aucune valeur sous la cadence de la categorie : on ne fait que relever ou confirmer.
+    for source in veille.RSS_SOURCES:
+        nom = source["name"]
+        if nom in veille.CADENCE_SOURCES:
+            defaut = veille.CADENCE_JOURS.get(source.get("category"), veille.CADENCE_PAR_DEFAUT)
+            assert veille.CADENCE_SOURCES[nom] >= defaut, (nom, veille.CADENCE_SOURCES[nom], defaut)
+
+
+def test_les_quatre_sources_ransomfeed_sont_presentes():
+    """Quatre sources retenues du depot ransomfeed, toutes en INTEL poids 2."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    for nom in ("TrustedSec", "Bishop Fox", "Compass Security", "Embrace The Red"):
+        assert nom in sources, nom
+        assert sources[nom]["category"] == veille.INTEL, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+
+
+def test_les_sept_sources_dnlongen_sont_presentes():
+    """Sept sources retenues du depot dnlongen, et la cadence trimestrielle d'Oracle."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    alertes = {"Splunk Security Announcements", "Oracle Security Alerts"}
+    intel = {"Huntress", "Fortinet Threat Research", "Didier Stevens",
+             "Windows Incident Response", "Cyber Threat Alliance"}
+    for nom in alertes | intel:
+        assert nom in sources, nom
+        assert sources[nom]["category"] == (veille.ALERTS if nom in alertes else veille.INTEL)
+        assert veille.SOURCE_WEIGHTS.get(nom) == (3 if nom in alertes else 2), nom
+    assert veille.cadence_source(sources["Oracle Security Alerts"]) == 60
+
+
+def test_les_huit_sources_cyberrss_sont_presentes():
+    """Huit sources retenues du depot CybeRSS, toutes en INTEL poids 2."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    noms = ("NetSPI", "FourCore", "Lenny Zeltser", "JerryGamblin", "ITRES Labs",
+            "it4sec", "cocomelonc", "CVE Program Blog")
+    for nom in noms:
+        assert nom in sources, nom
+        assert sources[nom]["category"] == veille.INTEL, nom
+        assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
+
+
+def test_la_cadence_vient_de_la_categorie():
+    """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
+    assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14
+    assert veille.cadence_source({"name": "x", "category": veille.INTEL}) == 30
+    assert veille.cadence_source({"name": "x", "category": veille.BLOGS}) == \
+        veille.SEUIL_SILENCE_BLOG
+    assert veille.cadence_source({"name": "x"}) == 14
+    assert veille.cadence_source({"name": "x", "category": "inconnue"}) == 14
 
 
 def test_la_date_du_dernier_article_avance_a_chaque_run(tmp_path):

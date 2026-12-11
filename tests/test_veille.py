@@ -1189,6 +1189,15 @@ def test_la_source_zscaler_red_canary_suit_le_blog_vivant():
     assert source["category"] == veille.INTEL
 
 
+def test_les_onze_sources_intel_ajoutees_sont_presentes():
+    """Onze sources retenues du depot iNadeemDev : vivantes, recherche propre, poids 2."""
+    noms = {"Symantec (Broadcom)", "HP Wolf Security", "Moonlock", "Silent Push", "Cyble",
+            "SOCRadar", "ThreatMon", "Cofense", "Forescout", "Darktrace", "Morphisec"}
+    presentes = {s["name"] for s in veille.RSS_SOURCES}
+    assert noms <= presentes, sorted(noms - presentes)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in noms)
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

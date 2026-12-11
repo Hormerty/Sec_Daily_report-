@@ -1248,10 +1248,25 @@ def test_les_quatre_sources_cudeso_sont_presentes():
     for nom in ("Stormshield", "Detectify Labs", "AttackIQ", "MITRE ATT&CK"):
         assert nom in sources, nom
         assert veille.SOURCE_WEIGHTS.get(nom) == 2, nom
-    assert sources["MITRE ATT&CK"].get("cadence_jours") == 180
-    assert sources["VirusTotal Blog"].get("cadence_jours") == 45
-    assert sources["Objective-See"].get("cadence_jours") == 45
-    assert sources["The DFIR Report"].get("cadence_jours") == 30
+    assert veille.cadence_source(sources["MITRE ATT&CK"]) == 180
+    assert veille.cadence_source(sources["VirusTotal Blog"]) == 45
+    assert veille.cadence_source(sources["Objective-See"]) == 60
+    assert veille.cadence_source(sources["The DFIR Report"]) == 30
+
+
+def test_la_table_des_cadences_ne_nomme_que_des_sources_vivantes():
+    """Une faute de frappe dans la table ne doit pas passer inapercue."""
+    connues = {s["name"] for s in veille.RSS_SOURCES}
+    inconnues = set(veille.CADENCE_SOURCES) - connues
+    assert not inconnues, sorted(inconnues)
+    assert all(isinstance(valeur, int) and 1 <= valeur <= 365
+               for valeur in veille.CADENCE_SOURCES.values())
+    # Aucune valeur sous la cadence de la categorie : on ne fait que relever ou confirmer.
+    for source in veille.RSS_SOURCES:
+        nom = source["name"]
+        if nom in veille.CADENCE_SOURCES:
+            defaut = veille.CADENCE_JOURS.get(source.get("category"), veille.CADENCE_PAR_DEFAUT)
+            assert veille.CADENCE_SOURCES[nom] >= defaut, (nom, veille.CADENCE_SOURCES[nom], defaut)
 
 
 def test_la_cadence_vient_de_la_categorie():

@@ -1512,13 +1512,62 @@ CATEGORY_ORDER = [ALERTS, DARKWEB, NEWS, INTEL, BLOGS]
 CADENCE_JOURS = {ALERTS: 14, DARKWEB: 14, NEWS: 7, INTEL: 30, BLOGS: SEUIL_SILENCE_BLOG}
 CADENCE_PAR_DEFAUT = 14
 
+#: Cadence propre par source, en jours, quand la mesure la donne plus lente que sa categorie.
+#: Mesuree sur les intervalles des vingt derniers billets (1,5 x la mediane, arrondi superieur).
+#: Seules les sources plus lentes que leur categorie figurent ici : baisser la cadence d'une
+#: source rapide ne ferait qu'ajouter des alertes. Mesure du 11 decembre 2026.
+CADENCE_SOURCES = {
+    "Apple Security Research": 180,
+    "Detectify Labs": 90,
+    "HP Wolf Security": 90,
+    "Shielder": 90,
+    "Volexity": 90,
+    "Kevin Beaumont (Medium)": 60,
+    "Objective-See": 60,
+    "Ivanti Advisories": 45,
+    "Jenkins": 45,
+    "Embee Research": 45,
+    "JPCERT/CC": 30,
+    "NCSC-FI": 30,
+    "RIA (Estonia)": 30,
+    "Ars Technica (Security)": 30,
+    "BleepingComputer": 14,
+    "CNIL": 14,
+    "CSO Online": 14,
+    "CyberScoop": 14,
+    "Cybersecurity Dive": 14,
+    "Dark Reading": 14,
+    "Graham Cluley": 14,
+    "Help Net Security": 14,
+    "IT-Connect": 14,
+    "Infosecurity Magazine": 14,
+    "Krebs on Security": 14,
+    "Le Monde Informatique Sécurité": 14,
+    "Security Affairs": 14,
+    "Security.nl": 14,
+    "SecurityWeek": 14,
+    "TechCrunch (Security)": 14,
+    "The Hacker News": 14,
+    "The Record": 14,
+    "The Register": 14,
+    "UnderNews": 14,
+    "Wired Security": 14,
+    "MITRE ATT&CK": 180,
+    "VirusTotal Blog": 45,
+    "The DFIR Report": 30,
+}
+
 
 def cadence_source(source: dict) -> int:
     """Jours attendus entre deux publications de cette source.
 
-    Une source peut poser sa propre cadence (`cadence_jours`) : MITRE publie deux versions
-    d'ATT&CK par an, la signaler a trente jours serait un faux positif permanent.
+    Trois niveaux : la table par source (`CADENCE_SOURCES`), puis un `cadence_jours` pose sur
+    l'entree, puis la cadence de la categorie. MITRE publie deux versions d'ATT&CK par an, la
+    signaler a trente jours serait un faux positif permanent.
     """
+    nom = source.get("name")
+    if nom in CADENCE_SOURCES:
+        return CADENCE_SOURCES[nom]
     propre = source.get("cadence_jours")
     if isinstance(propre, int) and propre > 0:
         return propre
@@ -1697,7 +1746,7 @@ RSS_SOURCES = [
     # (le nom de l'éditeur contient « vuln »).
     {"name": "VulnCheck", "url": "https://www.vulncheck.com/feed/blog/atom.xml", "category": INTEL},
     {"name": "Google Security Blog", "url": "https://blog.google/innovation-and-ai/technology/safety-security/rss/", "category": INTEL},
-    {"name": "VirusTotal Blog", "url": "https://blog.virustotal.com/feeds/posts/default", "category": INTEL, "cadence_jours": 45},
+    {"name": "VirusTotal Blog", "url": "https://blog.virustotal.com/feeds/posts/default", "category": INTEL},
     # Mandiant a rejoint Google Cloud : mandiant.com redirige, le flux vit chez FeedBurner.
     {"name": "Mandiant (GTIG)", "url": "https://feeds.feedburner.com/threatintelligence/pvexyqv7v0v", "category": INTEL},
     {"name": "Kubernetes Blog", "url": "https://kubernetes.io/feed.xml", "category": INTEL},
@@ -1706,7 +1755,7 @@ RSS_SOURCES = [
     {"name": "AWS Security Blog", "url": "https://aws.amazon.com/blogs/security/feed/", "category": INTEL},
     # Secteur santé et plateforme macOS : deux angles absents, tous deux anglophones.
     {"name": "HIPAA Journal", "url": "https://www.hipaajournal.com/feed/", "category": INTEL},
-    {"name": "Objective-See", "url": "https://objective-see.org/rss.xml", "category": INTEL, "cadence_jours": 45},
+    {"name": "Objective-See", "url": "https://objective-see.org/rss.xml", "category": INTEL},
     {"name": "Snyk", "url": "https://snyk.io/blog/feed/", "category": INTEL},
     {"name": "Cloudflare Blog", "url": "https://blog.cloudflare.com/rss/", "category": INTEL},
     {"name": "Bitdefender Labs", "url": "https://www.bitdefender.com/nuxt/api/en-us/rss/labs/", "category": INTEL},
@@ -1728,7 +1777,7 @@ RSS_SOURCES = [
     {"name": "watchTowr Labs", "url": "https://labs.watchtowr.com/rss/", "category": INTEL},
     {"name": "Cisco Talos", "url": "https://blog.talosintelligence.com/rss/", "category": INTEL},
     {"name": "Microsoft Security", "url": "https://www.microsoft.com/en-us/security/blog/feed/", "category": INTEL},
-    {"name": "The DFIR Report", "url": "https://thedfirreport.com/feed/", "category": INTEL, "cadence_jours": 30},
+    {"name": "The DFIR Report", "url": "https://thedfirreport.com/feed/", "category": INTEL},
     {"name": "SentinelOne Labs", "url": "https://www.sentinelone.com/labs/feed/", "category": INTEL},
     {"name": "Elastic Security Labs", "url": "https://www.elastic.co/security-labs/rss/feed.xml",
      "category": INTEL, "taille_max": 12_000_000},
@@ -1786,8 +1835,7 @@ RSS_SOURCES = [
     {"name": "Detectify Labs", "url": "https://labs.detectify.com/feed/atom/", "category": INTEL},
     {"name": "AttackIQ", "url": "https://attackiq.com/blog/feed/", "category": INTEL},
     # ATT&CK sort deux versions par an (avril et octobre) : cadence propre de 180 jours.
-    {"name": "MITRE ATT&CK", "url": "https://medium.com/feed/mitre-attack", "category": INTEL,
-     "cadence_jours": 180},
+    {"name": "MITRE ATT&CK", "url": "https://medium.com/feed/mitre-attack", "category": INTEL},
     {"name": "GreyNoise", "url": "https://www.greynoise.io/blog/rss.xml", "category": INTEL},
     {"name": "Citizen Lab", "url": "https://citizenlab.ca/feed/", "category": INTEL},
     {"name": "Google Cloud Threat Intelligence", "url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", "category": INTEL},

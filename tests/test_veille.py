@@ -1217,6 +1217,22 @@ def test_les_trois_sources_thehappydinoa_sont_presentes():
                for nom in ("CIS Advisories", "SOC Prime", "0patch Blog"))
 
 
+def test_les_vingt_deux_sources_phretor_sont_presentes():
+    """Vingt-deux sources retenues du depot phretor : cinq en avis, dix-sept en INTEL."""
+    sources = {s["name"]: s for s in veille.RSS_SOURCES}
+    avis = {"Canadian Centre for Cyber Security", "NHS Digital Cyber Alerts",
+            "Linux kernel CVE announcements", "Kaspersky ICS CERT", "RIA (Estonia)"}
+    intel = {"Flashpoint", "F5 Labs", "SpecterOps", "Datadog Security Labs", "WithSecure",
+             "LevelBlue SpiderLabs", "Nextron Systems", "Adversa AI", "Apple Security Research",
+             "OpenSSF", "Shielder", "SecureLayer7", "Uptycs", "runZero", "Embee Research",
+             "Resecurity", "Criminal IP"}
+    manquantes = (avis | intel) - set(sources)
+    assert not manquantes, sorted(manquantes)
+    assert all(sources[nom]["category"] == veille.ALERTS for nom in avis)
+    assert all(sources[nom]["category"] == veille.INTEL for nom in intel)
+    assert all(veille.SOURCE_WEIGHTS.get(nom) == 2 for nom in avis | intel)
+
+
 def test_la_cadence_vient_de_la_categorie():
     """Un seuil unique a quinze jours signalait les mensuels : chaque categorie a sa cadence."""
     assert veille.cadence_source({"name": "x", "category": veille.ALERTS}) == 14

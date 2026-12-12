@@ -260,6 +260,13 @@ is the one trickest gives: proof-of-concept repositories exist, not which ones m
 already answers the useful half per CVE, with date and source (`published-proof-of-concept`, 325
 sightings in three days). Refused for the same reasons as trickest, above.
 
+**[@cve@infosec.exchange](https://infosec.exchange/@cve) <!-- statut: refuse -->: an unofficial CVE
+mirror, not a publisher.** Its RSS feed carried twenty posts in fifteen minutes on 12 December
+(14:35 to 14:50), about 1 300 a day, each a CVE record paraphrased from VulDB: no exploitation
+evidence, no reporting source, no editorial choice. That is the registry category this page already
+refuses (CVE List V5, OSV): a brief that numbers vulnerabilities tells nothing a reader can act on
+until someone writes what happened.
+
 Two aggregators were examined in November 2026 because they promised to spare us work. Neither
 was integrated, and the reasons are worth keeping.
 

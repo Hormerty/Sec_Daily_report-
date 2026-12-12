@@ -151,3 +151,16 @@ def test_la_fenetre_propre_couvre_la_veille(monkeypatch):
 
     assert erreur is None
     assert [a.title.split(":")[0] for a in articles] == ["CVE-2026-9"]
+
+def test_un_zip_decompresse_trop_gros_est_refuse(monkeypatch):
+    """Le plafond du telechargement ne borne pas la taille decompressee."""
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    monkeypatch.setattr(veille, "TAILLE_MAX_VULNCHECK", 200)
+    session = _session([_record("CVE-2026-1", 1, canaries=True)])
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert articles == []
+    assert erreur and veille.SOURCE_VULNCHECK in erreur

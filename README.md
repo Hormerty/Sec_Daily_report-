@@ -78,7 +78,7 @@ Ransomware            Ransomware.live, RansomLook, FrenchBreaches, Databreaches
 
 Collectors query APIs rather than feeds: **CISA KEV**, **GitHub Advisory**, **Ransomware.live**, **Have I Been Pwned**, **EUVD (ENISA)**, **Red Hat** (CVE API), **NVD** (23 vendors), **Metasploit** (newly armed modules, computed as a diff against the previous run), **GCP** (security bulletins, dated from their own `Published:` field) and **Siemens ProductCERT** (CSAF feed — its RSS answers 403), plus **VulnCheck KEV** (free Community token; exploited-in-the-wild catalogue published before CISA).
 
-Enrichment is cached and optional: **EPSS** from FIRST, **CVSS and the affected product** from the NVD CPE, aggregate campaign statistics, and **exploitation and public proof-of-concept sightings** from [Vulnerability-Lookup](https://vulnerability.circl.lu/) (CIRCL) — Shadowserver, CIRCL KEV and social reports — which annotate an article's detail without adding a line. A source that fails never blocks the report: it is listed in an amber banner, and a source that stops publishing is reported separately from one that answers with an error.
+Enrichment adds context without adding a line, and never blocks the report: **EPSS** from FIRST and **CVSS with the affected product** from the NVD CPE are cached and optional, while **exploitation and public proof-of-concept sightings** from [Vulnerability-Lookup](https://vulnerability.circl.lu/) (CIRCL) — Shadowserver, CIRCL KEV and social reports — are queried on every run, up to three pages of 1 000 per type. A source that fails never blocks the report: it is listed in an amber banner, and a source that stops publishing is reported separately from one that answers with an error.
 
 ---
 

@@ -262,10 +262,10 @@ sightings in three days). Refused for the same reasons as trickest, above.
 
 **[@cve@infosec.exchange](https://infosec.exchange/@cve) <!-- statut: refuse -->: an unofficial CVE
 mirror, not a publisher.** Its RSS feed carried twenty posts in fifteen minutes on 12 December
-(14:35 to 14:50), about 1 300 a day, each a CVE record paraphrased from VulDB: no exploitation
-evidence, no reporting source, no editorial choice. That is the registry category this page already
-refuses (CVE List V5, OSV): a brief that numbers vulnerabilities tells nothing a reader can act on
-until someone writes what happened.
+(14:35 to 14:50), eighty an hour and about 1 900 a day, each a CVE record paraphrased from VulDB:
+no exploitation evidence, no reporting source, no editorial choice. That is the registry category
+this page does not use as a source: CVE List V5 is reference data (`statut: accepte`, collector not
+written), OSV is refused, and neither feeds the report with articles.
 
 Two aggregators were examined in November 2026 because they promised to spare us work. Neither
 was integrated, and the reasons are worth keeping.

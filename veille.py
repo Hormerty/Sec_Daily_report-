@@ -4187,6 +4187,24 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     return stats
 
 
+def _source_key(source: str) -> str:
+    """Cle stable d'une source de sighting : URL -> hote et premier segment, libelle -> tel quel.
+
+    Deux importateurs decrivent le meme canal de deux facons : `https://t.me/poxek/6482` et
+    `Telegram/<id>`. Compter l'hote seul ecraserait tous les canaux Telegram en un; compter
+    l'URL entiere compterait chaque billet. La cle garde le canal (`t.me/poxek`), et laisse
+    un libelle intact.
+    """
+    source = (source or "").strip()
+    if "//" in source:
+        morceaux = urlsplit(source)
+        chemin = morceaux.path.strip("/")
+        premier = chemin.split("/")[0] if chemin else ""
+        hote = morceaux.netloc.lower()
+        return f"{hote}/{premier}" if premier else hote
+    return source[:60]
+
+
 def _circl_sightings(session: requests.Session, type_sighting: str,
                      jours: int) -> dict[str, list]:
     """Sightings d'un type donne, par CVE : (nombre, derniere date, hotes sources)."""
@@ -4221,12 +4239,11 @@ def _circl_sightings(session: requests.Session, type_sighting: str,
         entree[1] = max(entree[1], creation)
         source = str(ligne.get("source") or "")
         if source:
-            hote = source.split("/")[2] if "//" in source else source[:30]
-            entree[0].add(hote)
+            entree[0].add(_source_key(source))
     return stats
 
 
-def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str, tuple[int, int, str, int]]:
+def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str, tuple[int, int, str]]:
     """Sightings d'exploitation et de PoC public recents, par CVE.
 
     Enrichissement, pas une source : le KEV dit qu'une faille est exploitee, ce flux dit
@@ -4236,17 +4253,16 @@ def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str
     """
     exploites = _circl_sightings(session, "exploited", jours)
     pocs = _circl_sightings(session, "published-proof-of-concept", jours)
-    resultat: dict[str, tuple[int, int, str, int]] = {}
+    resultat: dict[str, tuple[int, int, str]] = {}
     for cve in set(exploites) | set(pocs):
         hotes, jour = exploites.get(cve, [set(), ""])
         hotes_poc, jour_poc = pocs.get(cve, [set(), ""])
-        resultat[cve] = (len(hotes), len(hotes_poc), max(jour, jour_poc),
-                         len(hotes | hotes_poc))
+        resultat[cve] = (len(hotes), len(hotes_poc), max(jour, jour_poc))
     return resultat
 
 
 def enrich_with_circl(groups: dict[str, list[Article]],
-                      stats: dict[str, tuple[int, int, str, int]]) -> int:
+                      stats: dict[str, tuple[int, int, str]]) -> int:
     """Ajoute les sightings CIRCL (exploitations et PoC publics) au detail des articles.
 
     Aucune ligne n'est ajoutee : seule la ligne de detail existante gagne le contexte.
@@ -4260,7 +4276,7 @@ def enrich_with_circl(groups: dict[str, list[Article]],
                 info = stats.get(cve.upper())
                 if not info:
                     continue
-                nb_expl, nb_poc, dernier, _total = info
+                nb_expl, nb_poc, dernier = info
                 morceaux = []
                 if nb_expl:
                     morceaux.append(f"CIRCL : {nb_expl} source(s) d'exploitation")
@@ -4268,9 +4284,9 @@ def enrich_with_circl(groups: dict[str, list[Article]],
                     morceaux.append(f"PoC public : {nb_poc} source(s)")
                 if not morceaux:
                     continue
-                texte = " · ".join(morceaux)
+                texte = f"{cve} : " + " · ".join(morceaux)
                 if dernier:
-                    texte += f", derniere le {dernier}"
+                    texte += f", derniere observation le {dernier}"
                 article.detail = f"{article.detail} · {texte}" if article.detail else texte
                 enrichis += 1
                 break

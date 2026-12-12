@@ -4212,13 +4212,12 @@ def _circl_sightings(session: requests.Session, type_sighting: str,
         if not cve.startswith("CVE-"):
             continue
         creation = str(ligne.get("creation_timestamp") or "")[:10]
-        entree = stats.setdefault(cve, [0, "", set()])
-        entree[0] += 1
+        entree = stats.setdefault(cve, [set(), ""])
         entree[1] = max(entree[1], creation)
         source = str(ligne.get("source") or "")
         if source:
             hote = source.split("/")[2] if "//" in source else source[:30]
-            entree[2].add(hote)
+            entree[0].add(hote)
     return stats
 
 
@@ -4234,9 +4233,10 @@ def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str
     pocs = _circl_sightings(session, "published-proof-of-concept", jours)
     resultat: dict[str, tuple[int, int, str, int]] = {}
     for cve in set(exploites) | set(pocs):
-        nombre, jour, sources = exploites.get(cve, [0, "", set()])
-        poc, jour_poc, sources_poc = pocs.get(cve, [0, "", set()])
-        resultat[cve] = (nombre, poc, max(jour, jour_poc), len(sources | sources_poc))
+        hotes, jour = exploites.get(cve, [set(), ""])
+        hotes_poc, jour_poc = pocs.get(cve, [set(), ""])
+        resultat[cve] = (len(hotes), len(hotes_poc), max(jour, jour_poc),
+                         len(hotes | hotes_poc))
     return resultat
 
 
@@ -4255,17 +4255,15 @@ def enrich_with_circl(groups: dict[str, list[Article]],
                 info = stats.get(cve.upper())
                 if not info:
                     continue
-                nombre, pocs, dernier, sources = info
+                nb_expl, nb_poc, dernier, _total = info
                 morceaux = []
-                if nombre:
-                    morceaux.append(f"CIRCL : {nombre} exploitation(s) vue(s)")
-                if pocs:
-                    morceaux.append(f"PoC public : {pocs}")
+                if nb_expl:
+                    morceaux.append(f"CIRCL : {nb_expl} source(s) d'exploitation")
+                if nb_poc:
+                    morceaux.append(f"PoC public : {nb_poc} source(s)")
                 if not morceaux:
                     continue
                 texte = " · ".join(morceaux)
-                if sources:
-                    texte += f" ({sources} source(s))"
                 if dernier:
                     texte += f", derniere le {dernier}"
                 article.detail = f"{article.detail} · {texte}" if article.detail else texte

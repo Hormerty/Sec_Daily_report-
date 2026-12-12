@@ -64,7 +64,7 @@ The aim is not to rank vulnerabilities by CVSS: it is to rank them by how much t
 
 ## Sources
 
-**188 RSS feeds and 10 API collectors**, in five families:
+**188 RSS feeds and 11 API collectors**, in five families:
 
 ```
 CERT & institutions   CERT-FR, CERT-EU, CISA, NCSC-NL, BSI, CERT-SE, NCSC UK…
@@ -76,7 +76,7 @@ Exploit & CVE feeds   Sploitus, CVEfeed, oss-security, GitHub Advisory, Metasplo
 Ransomware            Ransomware.live, RansomLook, FrenchBreaches, Databreaches
 ```
 
-Collectors query APIs rather than feeds: **CISA KEV**, **GitHub Advisory**, **Ransomware.live**, **Have I Been Pwned**, **EUVD (ENISA)**, **Red Hat** (CVE API), **NVD** (23 vendors), **Metasploit** (newly armed modules, computed as a diff against the previous run), **GCP** (security bulletins, dated from their own `Published:` field) and **Siemens ProductCERT** (CSAF feed — its RSS answers 403).
+Collectors query APIs rather than feeds: **CISA KEV**, **GitHub Advisory**, **Ransomware.live**, **Have I Been Pwned**, **EUVD (ENISA)**, **Red Hat** (CVE API), **NVD** (23 vendors), **Metasploit** (newly armed modules, computed as a diff against the previous run), **GCP** (security bulletins, dated from their own `Published:` field) and **Siemens ProductCERT** (CSAF feed — its RSS answers 403), plus **VulnCheck KEV** (free Community token; exploited-in-the-wild catalogue published before CISA).
 
 Enrichment is cached and optional: **EPSS** from FIRST, **CVSS and the affected product** from the NVD CPE, and aggregate campaign statistics. A source that fails never blocks the report: it is listed in an amber banner, and a source that stops publishing is reported separately from one that answers with an error.
 

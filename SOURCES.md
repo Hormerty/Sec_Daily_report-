@@ -38,8 +38,8 @@ lists, so the report gains the early warning without a second copy of the same c
 The CVE Program Terms of Use are precise rather than vague: they grant a perpetual, worldwide,
 royalty-free, irrevocable licence to reproduce, prepare derivative works of, and distribute the
 CVE List, **provided every copy reproduces MITRE's copyright designation and the licence itself**.
-That is permissive enough for this project, and it is the only one of the seven that asks anything in
-return.
+That is permissive enough for this project, and it is the only one that specifies a notice to
+reproduce verbatim; VulnCheck asks for attribution, which is why each item names it.
 
 Consequences for the code, when the CVE collector is written:
 

@@ -139,3 +139,15 @@ def test_un_jeton_refuse_est_une_erreur_de_source(monkeypatch):
 
     assert articles == []
     assert erreur and veille.SOURCE_VULNCHECK in erreur
+
+def test_la_fenetre_propre_couvre_la_veille(monkeypatch):
+    """Un ajout date de la veille a minuit ne doit pas tomber entre deux runs de 07:00."""
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    session = _session([_record("CVE-2026-9", 2, canaries=True)])
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(hours=1))
+
+    assert erreur is None
+    assert [a.title.split(":")[0] for a in articles] == ["CVE-2026-9"]

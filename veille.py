@@ -98,6 +98,8 @@ METASPLOIT_CACHE_FILE = "metasploit_cache.json"
 METASPLOIT_MAX = _env_int("METASPLOIT_MAX", 10, 1)
 # Télémétrie des pots de miel OffSeq : nombre de tentatives observées par CVE sur sept jours.
 MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/cves-7d.csv"
+#: Sightings d'exploitation de Vulnerability-Lookup (CIRCL), lecture publique.
+CIRCL_URL = "https://vulnerability.circl.lu/api/sighting/"
 
 MAX_EMAIL_ARTICLES = _env_int("MAX_EMAIL_ARTICLES", 1000, 20, "MAX_ARTICLES_EMAIL")
 # 0 = aucun plafond de taille : le message part complet et Gmail en tronque seulement l'affichage
@@ -4180,6 +4182,80 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     return stats
 
 
+def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str, tuple[int, str, int]]:
+    """Sightings « exploited » recents de Vulnerability-Lookup, par CVE.
+
+    Enrichissement, pas une source : le KEV dit qu'une faille est exploitee, ce flux dit
+    combien de fois, quand, et par combien de sources (Shadowserver, CIRCL KEV, rapports
+    sociaux). Lecture publique, sans jeton. Un echec rend un dictionnaire vide.
+    """
+    depuis = (datetime.now(timezone.utc) - timedelta(days=jours)).strftime("%Y-%m-%d")
+    lignes: list = []
+    for page in range(1, 4):
+        try:
+            response = session.get(CIRCL_URL, timeout=TIMEOUT, stream=True,
+                                   params={"type": "exploited", "date_from": depuis,
+                                           "per_page": 1000, "page": page})
+            _verifier(response)
+            donnees = _json_borne(response)
+        except Exception as exc:      # noqa: BLE001 - un enrichissement ne casse pas le run
+            log.warning("CIRCL sightings: %s", exc)
+            break
+        page_lignes = donnees.get("data") if isinstance(donnees, dict) else None
+        if not isinstance(page_lignes, list) or not page_lignes:
+            break
+        lignes.extend(page_lignes)
+        if len(page_lignes) < 1000:
+            break
+
+    stats: dict[str, list] = {}
+    for ligne in lignes:
+        if not isinstance(ligne, dict):
+            continue
+        cve = str(ligne.get("vulnerability") or ligne.get("vuln_id") or "").upper()
+        if not cve.startswith("CVE-"):
+            continue
+        creation = str(ligne.get("creation_timestamp") or "")[:10]
+        entree = stats.setdefault(cve, [0, "", set()])
+        entree[0] += 1
+        entree[1] = max(entree[1], creation)
+        source = str(ligne.get("source") or "")
+        if source:
+            hote = source.split("/")[2] if "//" in source else source[:30]
+            entree[2].add(hote)
+    return {cve: (nombre, jour, len(sources))
+            for cve, (nombre, jour, sources) in stats.items()}
+
+
+def enrich_with_circl(groups: dict[str, list[Article]],
+                      stats: dict[str, tuple[int, str, int]]) -> int:
+    """Ajoute les sightings CIRCL au detail des articles citant une CVE concernee.
+
+    Aucune ligne n'est ajoutee : seule la ligne de detail existante gagne le contexte.
+    """
+    if not stats:
+        return 0
+    enrichis = 0
+    for articles in groups.values():
+        for article in articles:
+            for cve in article.cves:
+                info = stats.get(cve.upper())
+                if not info:
+                    continue
+                nombre, dernier, sources = info
+                texte = f"CIRCL : {nombre} exploitation(s) vue(s)"
+                if sources:
+                    texte += f" ({sources} source(s))"
+                if dernier:
+                    texte += f", derniere le {dernier}"
+                article.detail = f"{article.detail} · {texte}" if article.detail else texte
+                enrichis += 1
+                break
+    if enrichis:
+        log.info("CIRCL sightings: %d article(s) enrichi(s)", enrichis)
+    return enrichis
+
+
 def enrich_with_mirage(groups: dict[str, list[Article]],
                        stats: dict[str, tuple[int, int]]) -> int:
     """Ajoute la télémétrie OffSeq au détail des articles citant une CVE concernée.
@@ -5713,6 +5789,7 @@ def main() -> int:
         groups, new_links = group_articles(results)
         # Télémétrie des pots de miel : enrichit le détail des CVE déjà présentes, sans ligne de plus.
         enrich_with_mirage(groups, fetch_mirage_stats(session))
+        enrich_with_circl(groups, fetch_circl_sightings(session))
         # Le rapport glissant repete un article deux jours : ce marqueur distingue les nouveautes.
         deja_vus = set(previous)
         fresh = {lien for lien in new_links if lien not in deja_vus}
@@ -6205,6 +6282,7 @@ def main_alert() -> int:
     errors = [err for _, err in results if err]
     groups, _ = group_articles(results)
     enrich_with_mirage(groups, fetch_mirage_stats(session))
+    enrich_with_circl(groups, fetch_circl_sightings(session))
     # L'alerte tourne aussi toutes les trois heures : ses passages alimentent l'état des sources,
     # ce qui rend le compteur d'échecs consécutifs bien plus réactif que le seul run quotidien.
     _conn_etat = open_db()

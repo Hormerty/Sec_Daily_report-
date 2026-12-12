@@ -4212,6 +4212,8 @@ def _source_key(source: str) -> str:
         hote = morceaux.netloc.lower()
         chemin = morceaux.path.strip("/")
         premier = chemin.split("/")[0] if chemin else ""
+        if hote == "bsky.app" and premier == "profile" and len(chemin.split("/")) > 2:
+            return f"{hote}/profile/{chemin.split('/')[1]}"
         if premier.startswith("@") or hote in _SOCIAUX:
             return f"{hote}/{premier}" if premier else hote
         return hote

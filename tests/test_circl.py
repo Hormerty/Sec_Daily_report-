@@ -67,6 +67,8 @@ def test_les_sources_sont_comptees_par_canal_pas_par_billet():
     assert veille._source_key("https://www.example.com/news/a") == "www.example.com"
     assert veille._source_key("https://www.example.com/news/b") == "www.example.com"
     assert veille._source_key("https://github.com/user/repo") == "github.com/user"
+    assert veille._source_key("https://bsky.app/profile/alice.bsky.social/post/1") == "bsky.app/profile/alice.bsky.social"
+    assert veille._source_key("https://bsky.app/profile/bob.bsky.social/post/2") == "bsky.app/profile/bob.bsky.social"
     assert veille._source_key("OffSeq Mirage (cves-7d) - (2026-12-05)") == "OffSeq Mirage (cves-7d)"
 
 

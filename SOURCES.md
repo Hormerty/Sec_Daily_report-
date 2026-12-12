@@ -26,7 +26,7 @@ publication rhythm; they are lookup tables, and they carry their own terms.
 | **EPSS** (FIRST) | exploitation probability | to confirm before redistribution |
 | **EUVD** (ENISA) | European vulnerability database | to confirm before redistribution |
 | **VulnCheck KEV** | exploited-in-the-wild, earlier and broader than CISA KEV | free, attribution to VulnCheck required |
-| **Vulnerability-Lookup sightings** (CIRCL) | exploitation evidence per CVE, with source and date | public API, no key |
+| **Vulnerability-Lookup sightings** (CIRCL) | exploitation and public PoC evidence per CVE, with source and date | public API, no key |
 
 **[VulnCheck KEV](https://www.vulncheck.com/kev) <!-- statut: accepte -->** is the seventh: a
 Community catalogue of exploited vulnerabilities, broader than CISA's (6 353 entries on

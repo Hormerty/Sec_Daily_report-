@@ -4182,24 +4182,20 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     return stats
 
 
-def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str, tuple[int, str, int]]:
-    """Sightings « exploited » recents de Vulnerability-Lookup, par CVE.
-
-    Enrichissement, pas une source : le KEV dit qu'une faille est exploitee, ce flux dit
-    combien de fois, quand, et par combien de sources (Shadowserver, CIRCL KEV, rapports
-    sociaux). Lecture publique, sans jeton. Un echec rend un dictionnaire vide.
-    """
+def _circl_sightings(session: requests.Session, type_sighting: str,
+                     jours: int) -> dict[str, list]:
+    """Sightings d'un type donne, par CVE : (nombre, derniere date, hotes sources)."""
     depuis = (datetime.now(timezone.utc) - timedelta(days=jours)).strftime("%Y-%m-%d")
     lignes: list = []
     for page in range(1, 4):
         try:
             response = session.get(CIRCL_URL, timeout=TIMEOUT, stream=True,
-                                   params={"type": "exploited", "date_from": depuis,
+                                   params={"type": type_sighting, "date_from": depuis,
                                            "per_page": 1000, "page": page})
             _verifier(response)
             donnees = _json_borne(response)
         except Exception as exc:      # noqa: BLE001 - un enrichissement ne casse pas le run
-            log.warning("CIRCL sightings: %s", exc)
+            log.warning("CIRCL sightings (%s): %s", type_sighting, exc)
             break
         page_lignes = donnees.get("data") if isinstance(donnees, dict) else None
         if not isinstance(page_lignes, list) or not page_lignes:
@@ -4223,13 +4219,30 @@ def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str
         if source:
             hote = source.split("/")[2] if "//" in source else source[:30]
             entree[2].add(hote)
-    return {cve: (nombre, jour, len(sources))
-            for cve, (nombre, jour, sources) in stats.items()}
+    return stats
+
+
+def fetch_circl_sightings(session: requests.Session, jours: int = 7) -> dict[str, tuple[int, int, str, int]]:
+    """Sightings d'exploitation et de PoC public recents, par CVE.
+
+    Enrichissement, pas une source : le KEV dit qu'une faille est exploitee, ce flux dit
+    combien de fois, quand, par combien de sources (Shadowserver, CIRCL KEV, rapports
+    sociaux), et si un PoC public existe. Lecture publique, sans jeton. Un type en echec
+    rend un dictionnaire vide pour lui, sans toucher a l'autre.
+    """
+    exploites = _circl_sightings(session, "exploited", jours)
+    pocs = _circl_sightings(session, "published-proof-of-concept", jours)
+    resultat: dict[str, tuple[int, int, str, int]] = {}
+    for cve in set(exploites) | set(pocs):
+        nombre, jour, sources = exploites.get(cve, [0, "", set()])
+        poc, jour_poc, sources_poc = pocs.get(cve, [0, "", set()])
+        resultat[cve] = (nombre, poc, max(jour, jour_poc), len(sources | sources_poc))
+    return resultat
 
 
 def enrich_with_circl(groups: dict[str, list[Article]],
-                      stats: dict[str, tuple[int, str, int]]) -> int:
-    """Ajoute les sightings CIRCL au detail des articles citant une CVE concernee.
+                      stats: dict[str, tuple[int, int, str, int]]) -> int:
+    """Ajoute les sightings CIRCL (exploitations et PoC publics) au detail des articles.
 
     Aucune ligne n'est ajoutee : seule la ligne de detail existante gagne le contexte.
     """
@@ -4242,8 +4255,15 @@ def enrich_with_circl(groups: dict[str, list[Article]],
                 info = stats.get(cve.upper())
                 if not info:
                     continue
-                nombre, dernier, sources = info
-                texte = f"CIRCL : {nombre} exploitation(s) vue(s)"
+                nombre, pocs, dernier, sources = info
+                morceaux = []
+                if nombre:
+                    morceaux.append(f"CIRCL : {nombre} exploitation(s) vue(s)")
+                if pocs:
+                    morceaux.append(f"PoC public : {pocs}")
+                if not morceaux:
+                    continue
+                texte = " · ".join(morceaux)
                 if sources:
                     texte += f" ({sources} source(s))"
                 if dernier:

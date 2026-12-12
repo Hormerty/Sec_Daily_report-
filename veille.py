@@ -3923,6 +3923,11 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
                 (n for n in noms if n.endswith(".json")), None)
             if nom is None:
                 raise ValueError("zip sans JSON")
+            # Le plafond borne le telechargement ; la taille decompressee est une autre
+            # porte, et `getinfo` la donne avant de lire.
+            if paquet.getinfo(nom).file_size > TAILLE_MAX_VULNCHECK:
+                raise ValueError(
+                    f"catalogue decompresse trop volumineux ({paquet.getinfo(nom).file_size} octets)")
             entrees = json.loads(paquet.read(nom))
         if not isinstance(entrees, list):
             raise ValueError("catalogue illisible")

@@ -46,7 +46,8 @@ def test_les_sources_sont_comptees_par_canal_pas_par_billet():
             _sighting("CVE-2026-1", "2026-12-12T09:00:00+00:00", "https://t.me/poxek/2"),
             _sighting("CVE-2026-1", "2026-12-12T10:00:00+00:00", "https://t.me/thehackernews/1"),
             _sighting("CVE-2026-1", "2026-12-12T11:00:00+00:00", "Telegram/42"),
-            _sighting("CVE-2026-2", "2026-12-12T09:00:00+00:00", "CIRCL KEV"),
+            _sighting("CVE-2026-2", "2026-12-11T09:00:00+00:00", "OffSeq Mirage (cves-7d) - (2026-12-05)"),
+            _sighting("CVE-2026-2", "2026-12-12T09:00:00+00:00", "OffSeq Mirage (cves-7d) - (2026-12-06)"),
         ],
         "published-proof-of-concept": [
             _sighting("CVE-2026-1", "2026-12-10T09:00:00+00:00", "https://t.me/poxek/9"),
@@ -63,6 +64,10 @@ def test_les_sources_sont_comptees_par_canal_pas_par_billet():
     assert stats["CVE-2026-3"] == (0, 1, "2026-12-09")
     assert veille._source_key("https://t.me/poxek/1") == "t.me/poxek"
     assert veille._source_key("Telegram/42") == "Telegram/42"
+    assert veille._source_key("https://www.example.com/news/a") == "www.example.com"
+    assert veille._source_key("https://www.example.com/news/b") == "www.example.com"
+    assert veille._source_key("https://github.com/user/repo") == "github.com/user"
+    assert veille._source_key("OffSeq Mirage (cves-7d) - (2026-12-05)") == "OffSeq Mirage (cves-7d)"
 
 
 def test_un_echec_rend_un_dictionnaire_vide():

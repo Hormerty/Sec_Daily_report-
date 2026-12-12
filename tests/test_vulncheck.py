@@ -156,7 +156,7 @@ def test_un_zip_decompresse_trop_gros_est_refuse(monkeypatch):
     """Le plafond du telechargement ne borne pas la taille decompressee."""
     monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
     monkeypatch.setattr(veille, "KEV_VULNS", [])
-    monkeypatch.setattr(veille, "TAILLE_MAX_VULNCHECK", 200)
+    monkeypatch.setattr(veille, "TAILLE_MAX_CATALOGUE", 200)
     session = _session([_record("CVE-2026-1", 1, canaries=True)])
 
     articles, erreur = veille.collect_vulncheck_kev(

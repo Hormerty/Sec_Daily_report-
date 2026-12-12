@@ -1601,6 +1601,10 @@ VULNCHECK_URL = "https://api.vulncheck.com/v3/backup/vulncheck-kev"
 VULNCHECK_FICHIER = "vulncheck_known_exploited_vulnerabilities.json"
 #: Le catalogue complet pese ~6 Mo aujourd'hui, et grossit : plafond dedie, comme Elastic.
 TAILLE_MAX_VULNCHECK = 24_000_000
+#: Plafond de la taille **decompressee** du catalogue : le zip borne ci-dessus peut contenir
+#: bien plus que ce qu'il pese, et `getinfo` le dit avant la lecture. Separe pour que les
+#: tests puissent eprouver la garde sans faire echouer le telechargement.
+TAILLE_MAX_CATALOGUE = 48_000_000
 MAX_VULNCHECK = 20
 #: Fenetre propre : les dates du catalogue sont souvent a minuit, et la fenetre du rapport
 #: (27 h) manquerait un ajout de la veille au soir. Trois jours, comme CISA KEV en a deux.
@@ -3925,7 +3929,7 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
                 raise ValueError("zip sans JSON")
             # Le plafond borne le telechargement ; la taille decompressee est une autre
             # porte, et `getinfo` la donne avant de lire.
-            if paquet.getinfo(nom).file_size > TAILLE_MAX_VULNCHECK:
+            if paquet.getinfo(nom).file_size > TAILLE_MAX_CATALOGUE:
                 raise ValueError(
                     f"catalogue decompresse trop volumineux ({paquet.getinfo(nom).file_size} octets)")
             entrees = json.loads(paquet.read(nom))
@@ -4187,21 +4191,30 @@ def fetch_mirage_stats(session: requests.Session) -> dict[str, tuple[int, int]]:
     return stats
 
 
-def _source_key(source: str) -> str:
-    """Cle stable d'une source de sighting : URL -> hote et premier segment, libelle -> tel quel.
+#: Plates-formes ou le premier segment du chemin designe un canal, pas un article.
+_SOCIAUX = {"t.me", "github.com", "www.github.com", "x.com", "twitter.com", "bsky.app"}
 
-    Deux importateurs decrivent le meme canal de deux facons : `https://t.me/poxek/6482` et
-    `Telegram/<id>`. Compter l'hote seul ecraserait tous les canaux Telegram en un; compter
-    l'URL entiere compterait chaque billet. La cle garde le canal (`t.me/poxek`), et laisse
-    un libelle intact.
+
+def _source_key(source: str) -> str:
+    """Cle stable d'une source de sighting : le canal ou le media, jamais le billet.
+
+    Trois formes coexistent : `https://t.me/poxek/6482` (un canal), `Telegram/<id>` (un
+    libelle) et l'URL d'un article. Compter l'URL entiere compterait chaque billet ; compter
+    l'hote seul ecraserait tous les canaux Telegram en un. Sur une plateforme, l'hote et le
+    premier segment donnent le canal (`t.me/poxek`, `github.com/<depot>`) ; ailleurs, l'hote
+    suffit, puisque deux articles du meme media ne sont qu'une source. Un libelle garde sa
+    valeur, sauf la date finale qu'un flux peut y coller.
     """
     source = (source or "").strip()
+    source = re.sub(r"\s*[-–]\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", source)
     if "//" in source:
         morceaux = urlsplit(source)
+        hote = morceaux.netloc.lower()
         chemin = morceaux.path.strip("/")
         premier = chemin.split("/")[0] if chemin else ""
-        hote = morceaux.netloc.lower()
-        return f"{hote}/{premier}" if premier else hote
+        if premier.startswith("@") or hote in _SOCIAUX:
+            return f"{hote}/{premier}" if premier else hote
+        return hote
     return source[:60]
 
 

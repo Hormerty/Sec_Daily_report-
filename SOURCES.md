@@ -252,6 +252,14 @@ a product or a fix: they are guides, definitions and product pitches, several of
 built to catch visitors of another site, so it is refused as a source and noted here so that it is
 not proposed again.
 
+**[nomi-sec/PoC-in-GitHub](https://github.com/nomi-sec/PoC-in-GitHub) <!-- statut: refuse -->: a
+proof-of-concept index with no signal of its own.** It is refreshed in bulk — "Auto Update
+2026/12/12 13:53:54", three times a day — and none of the twenty most recent commit titles carries
+a CVE. Reading it would mean diffing thousands of JSON files on every run, and the answer it gives
+is the one trickest gives: proof-of-concept repositories exist, not which ones matter. CIRCL
+already answers the useful half per CVE, with date and source (`published-proof-of-concept`, 325
+sightings in three days). Refused for the same reasons as trickest, above.
+
 Two aggregators were examined in November 2026 because they promised to spare us work. Neither
 was integrated, and the reasons are worth keeping.
 

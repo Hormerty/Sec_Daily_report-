@@ -1,0 +1,141 @@
+"""VulnCheck KEV : jeton, URL pre-signee, empreinte du zip, filtre des signaux."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+from datetime import datetime, timedelta, timezone
+
+import veille
+
+
+class Reponse:
+    def __init__(self, contenu: bytes = b"", code: int = 200):
+        self._contenu = contenu
+        self.status_code = code
+        self.headers: dict = {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise veille.requests.HTTPError(f"HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = 0):
+        yield self._contenu
+
+    def close(self):
+        pass
+
+
+class Session:
+    def __init__(self, meta: dict, archive: bytes, code_meta: int = 200):
+        self.meta = meta
+        self.archive = archive
+        self.code_meta = code_meta
+        self.appels: list[tuple[str, dict]] = []
+
+    def get(self, url: str, **options):
+        self.appels.append((url, options))
+        if url == veille.VULNCHECK_URL:
+            return Reponse(json.dumps(self.meta).encode(), self.code_meta)
+        return Reponse(self.archive)
+
+
+def _archive(records: list[dict]) -> bytes:
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w") as paquet:
+        paquet.writestr("lisez-moi.txt", "bruit")
+        paquet.writestr(veille.VULNCHECK_FICHIER, json.dumps(records))
+    return tampon.getvalue()
+
+
+def _session(records: list[dict], **options) -> Session:
+    archive = _archive(records)
+    meta = {"data": [{"url": "https://stockage.example/kev.zip",
+                      "sha256": hashlib.sha256(archive).hexdigest()}]}
+    return Session(meta, archive, **options)
+
+
+def _record(cve: str, jours: int, *, canaries: bool = False, rancon: bool = False,
+            cisa: int | None = None) -> dict:
+    maintenant = datetime.now(timezone.utc)
+    return {
+        "vendorProject": "Vendor", "product": "Produit",
+        "vulnerabilityName": f"{cve} quelque chose",
+        "shortDescription": "Une faille exploitee.",
+        "cve": [cve],
+        "date_added": (maintenant - timedelta(days=jours)).isoformat(),
+        "cisa_date_added": ((maintenant - timedelta(days=cisa)).isoformat()
+                            if cisa is not None else None),
+        "reported_exploited_by_vulncheck_canaries": canaries,
+        "knownRansomwareCampaignUse": "Known" if rancon else "Unknown",
+    }
+
+
+def test_sans_jeton_aucune_requete(monkeypatch):
+    monkeypatch.delenv("VULNCHECK_API_KEY", raising=False)
+    session = _session([])
+
+    assert veille.collect_vulncheck_kev(session, datetime.now(timezone.utc)) == ([], None)
+    assert session.appels == []
+
+
+def test_le_jeton_ne_part_pas_vers_l_url_presignee(monkeypatch):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    session = _session([_record("CVE-2026-1", 1, canaries=True)])
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert erreur is None and len(articles) == 1
+    entetes_api = session.appels[0][1].get("headers") or {}
+    assert entetes_api.get("Authorization") == "Bearer jeton-de-test"
+    entetes_stockage = session.appels[1][1].get("headers") or {}
+    assert "Authorization" not in entetes_stockage
+
+
+def test_seuls_les_signaux_et_les_cve_hors_cisa_passent(monkeypatch):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [{"cveID": "CVE-2026-3"}])
+    session = _session([
+        _record("CVE-2026-1", 10, canaries=True, cisa=5),
+        _record("CVE-2026-2", 1, rancon=True),
+        _record("CVE-2026-3", 1, canaries=True),      # deja dans CISA KEV
+        _record("CVE-2026-4", 1),                    # aucun signal
+        _record("CVE-2026-5", 40, canaries=True),    # hors fenetre
+    ])
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=15))
+
+    assert erreur is None
+    # Le rancon marque plus haut que les canaries : il passe devant.
+    assert [a.title.split(":")[0] for a in articles] == ["CVE-2026-2", "CVE-2026-1"]
+    assert "hors CISA" in articles[0].detail
+    assert "VulnCheck 5 j avant CISA" in articles[1].detail
+    assert "🔥" in articles[0].tags
+
+
+def test_une_empreinte_fausse_est_refusee(monkeypatch):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    session = _session([_record("CVE-2026-1", 1, canaries=True)])
+    session.meta["data"][0]["sha256"] = "0" * 64
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert articles == []
+    assert erreur and veille.SOURCE_VULNCHECK in erreur
+
+
+def test_un_jeton_refuse_est_une_erreur_de_source(monkeypatch):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    session = _session([], code_meta=401)
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert articles == []
+    assert erreur and veille.SOURCE_VULNCHECK in erreur

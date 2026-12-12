@@ -1,6 +1,6 @@
 # Cyber security & OSINT watch
 
-A self-hosted daily intelligence brief **built for a European footprint**. It reads 198 public sources — 188 RSS feeds and 10 API collectors — removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
+A self-hosted daily intelligence brief **built for a European footprint**. It reads 199 public sources — 188 RSS feeds and 11 API collectors — removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
 
 No dashboard, no account, no SaaS. A Python script, three GitHub Actions workflows, and your inbox.
 
@@ -31,7 +31,7 @@ Each line carries what you actually need to triage it: severity badge, country f
 
 This is not a global feed reader with a European filter bolted on: the orientation is in the design.
 
-- **European focus is the section that matters.** Every item mentioning a country of the footprint is regrouped there, so a German advisory about a French subsidiary does not disappear among two hundred headlines. The footprint **ships with 29 entries**, EU included, and lives in `config.json`: change the file and the section follows. The **198 sources** (188 feeds and 10 API collectors) stay in the code: they are URLs and categories, not a perimeter.
+- **European focus is the section that matters.** Every item mentioning a country of the footprint is regrouped there, so a German advisory about a French subsidiary does not disappear among two hundred headlines. The footprint **ships with 29 entries**, EU included, and lives in `config.json`: change the file and the section follows. The **199 sources** (188 feeds and 11 API collectors) stay in the code: they are URLs and categories, not a perimeter.
 - **The national CERTs of the footprint are queried directly** (CERT-FR and ANSSI, CERT-EU, BSI, NCSC-NL, CERT-SE, CCB, CIRCL, CSIRT Italia, INCIBE, NCSC UK, NSM and the others) and the report always closes with their index, even on a quiet day. That is the part that tells you where to look next.
 - **ENISA's EUVD** collector runs alongside CISA's KEV, so the European vulnerability database is covered, not only the American one.
 - **French-language sources are read in French**, never machine-translated (Next, 01net, Zataz, Korben, Clubic, IT-Connect, FrenchBreaches, Le Monde Informatique) because a French breach rarely reaches the English press.

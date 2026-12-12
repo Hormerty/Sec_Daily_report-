@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import hashlib
 import html
 import io
 import ipaddress
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -1590,6 +1592,17 @@ SOURCE_METASPLOIT = "Metasploit (CVE armées)"
 SOURCE_SIEMENS = "Siemens ProductCERT"
 SIEMENS_CSAF = "https://cert-portal.siemens.com/productcert/csaf/ssa-feed-tlp-white.json"
 SOURCE_GCP = "GCP (bulletins)"
+# VulnCheck KEV (community, gratuit) : catalogue plus large que CISA, et publie plus tot.
+# Le jeton se prend sur console.vulncheck.com ; sans lui le collecteur ne fait rien.
+SOURCE_VULNCHECK = "VulnCheck KEV"
+VULNCHECK_URL = "https://api.vulncheck.com/v3/backup/vulncheck-kev"
+VULNCHECK_FICHIER = "vulncheck_known_exploited_vulnerabilities.json"
+#: Le catalogue complet pese ~6 Mo aujourd'hui, et grossit : plafond dedie, comme Elastic.
+TAILLE_MAX_VULNCHECK = 24_000_000
+MAX_VULNCHECK = 20
+#: Fenetre propre : les dates du catalogue sont souvent a minuit, et la fenetre du rapport
+#: (27 h) manquerait un ajout de la veille au soir. Trois jours, comme CISA KEV en a deux.
+VULNCHECK_DAYS = _env_int("VULNCHECK_DAYS", 3, 1)
 #: Flux des bulletins de sécurité Google Cloud : securite uniquement, mais a part.
 #: Toutes les entrees partagent le meme `<updated>` (la reconstruction du flux), le titre est
 #: un identifiant, et la date, la severite et les CVE vivent dans le HTML.
@@ -1607,7 +1620,7 @@ GITHUB_TOKEN = _env_str("GITHUB_TOKEN", "", "GH_TOKEN")
 EXTRA_SOURCE_NAMES = (
     SOURCE_KEV, SOURCE_GITHUB, SOURCE_RANSOMWARE_API,
     SOURCE_HIBP, SOURCE_EUVD, SOURCE_REDHAT, SOURCE_NVD, SOURCE_METASPLOIT,
-    SOURCE_GCP, SOURCE_SIEMENS,
+    SOURCE_GCP, SOURCE_SIEMENS, SOURCE_VULNCHECK,
 )
 EXTRA_SOURCES = len(EXTRA_SOURCE_NAMES)
 # Pistes API non câblées ici car elles ne produisent pas des articles RSS :
@@ -1954,6 +1967,7 @@ SOURCE_LINKS[SOURCE_NVD] = "https://nvd.nist.gov/"
 SOURCE_LINKS[SOURCE_METASPLOIT] = "https://www.metasploit.com/"
 SOURCE_LINKS[SOURCE_GCP] = "https://docs.cloud.google.com/support/bulletins"
 SOURCE_LINKS[SOURCE_SIEMENS] = "https://cert-portal.siemens.com/productcert/"
+SOURCE_LINKS[SOURCE_VULNCHECK] = "https://www.vulncheck.com/kev"
 # Quatre sources vivent chez feedburner : le lien affiche doit mener a leur site, pas a celui
 # de The Hacker News (« feeds.feedburner.com » ne dit pas qui publie).
 SOURCE_LINKS["The Hacker News"] = "https://thehackernews.com/"
@@ -2042,6 +2056,8 @@ SOURCE_WEIGHTS = {
 # Les avis OT de Siemens valent une alerte fournisseur : le flux RSS repond 403, mais le flux
 # CSAF publie le meme contenu en JSON.
 SOURCE_WEIGHTS[SOURCE_SIEMENS] = 3
+# Meme poids que CISA KEV : une exploitation confirmee, avec preuve et date.
+SOURCE_WEIGHTS[SOURCE_VULNCHECK] = 3
 
 
 @dataclass
@@ -3863,6 +3879,120 @@ def dedupe_ransomware(results: list) -> list:
     return sortie
 
 
+def _date_iso(valeur) -> datetime | None:
+    """Date ISO d'un champ VulnCheck, ou None : un champ absent ne doit pas perdre la source."""
+    try:
+        return datetime.fromisoformat(str(valeur).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def collect_vulncheck_kev(session: requests.Session, since: datetime):
+    """VulnCheck KEV : les exploitations que CISA n'a pas encore listees.
+
+    Community gratuit, attribution obligatoire. Le catalogue est un zip derriere une URL
+    pre-signee : le jeton ne part que vers l'API, jamais vers l'hote de stockage. Deux
+    signaux retenus, pour ne pas noyer le rapport : canaries (exploitation observee) ou
+    rancon connu. Les CVE deja dans CISA KEV sont ecartees, comme pour EUVD.
+    """
+    jeton = os.environ.get("VULNCHECK_API_KEY", "").strip()
+    if not jeton:
+        return [], None
+    try:
+        reponse = session.get(VULNCHECK_URL, timeout=TIMEOUT, stream=True,
+                              headers={"Accept": "application/json",
+                                       "Authorization": f"Bearer {jeton}"})
+        _verifier(reponse)
+        meta = json.loads(_lire_borne_ferme(reponse))
+        data = meta.get("data") if isinstance(meta, dict) else None
+        if not data or not isinstance(data[0], dict) or not data[0].get("url"):
+            raise ValueError("reponse de backup sans url")
+        entree = data[0]
+        # URL pre-signee : aucune en-tete d'autorisation sur cette requete.
+        reponse = session.get(entree["url"], timeout=TIMEOUT, stream=True)
+        _verifier(reponse)
+        archive = _lire_borne_ferme(reponse, TAILLE_MAX_VULNCHECK)
+        annonce = str(entree.get("sha256") or entree.get("checksum") or "").strip().lower()
+        if annonce and hashlib.sha256(archive).hexdigest() != annonce:
+            raise ValueError("empreinte du catalogue differente")
+        with zipfile.ZipFile(io.BytesIO(archive)) as paquet:
+            noms = paquet.namelist()
+            nom = VULNCHECK_FICHIER if VULNCHECK_FICHIER in noms else next(
+                (n for n in noms if n.endswith(".json")), None)
+            if nom is None:
+                raise ValueError("zip sans JSON")
+            entrees = json.loads(paquet.read(nom))
+        if not isinstance(entrees, list):
+            raise ValueError("catalogue illisible")
+    except (requests.RequestException, ValueError, OSError, zipfile.BadZipFile) as exc:
+        log.warning("%s: %s", SOURCE_VULNCHECK, exc)
+        return [], f"{SOURCE_VULNCHECK}: {_raison_courte(exc)}"
+
+    connues = {str(v.get("cveID") or "").upper() for v in KEV_VULNS if isinstance(v, dict)}
+    # Fenetre plus large que celle du rapport : une entree datee de la veille a minuit
+    # tomberait entre deux runs de 07:00 et ne serait jamais vue.
+    depuis = min(since, datetime.now(timezone.utc) - timedelta(days=VULNCHECK_DAYS))
+    articles = []
+    for e in entrees:
+        if not isinstance(e, dict):
+            continue
+        ajout = _date_iso(e.get("date_added"))
+        if ajout is None or ajout < depuis:
+            continue
+        cves = tuple(str(c).strip().upper() for c in (e.get("cve") or []) if str(c).strip())
+        if not cves or all(c in connues for c in cves):
+            continue
+        canaries = bool(e.get("reported_exploited_by_vulncheck_canaries"))
+        rancon = e.get("knownRansomwareCampaignUse") == "Known"
+        if not (canaries or rancon):
+            continue
+        cve = cves[0]
+        link = f"https://nvd.nist.gov/vuln/detail/{cve}"
+        titre = f"{cve}: {e.get('vendorProject') or '?'} {e.get('product') or '?'}"[:300]
+        description = e.get("shortDescription") or ""
+        marques = [nom for nom, vrai in (("canaries", canaries), ("rancon", rancon)) if vrai]
+        cisa = _date_iso(e.get("cisa_date_added"))
+        avant = "hors CISA"
+        if cisa is not None:
+            jours = (cisa - ajout).days
+            avant = f"VulnCheck {jours} j avant CISA" if jours > 0 else "dans CISA"
+        detail = " · ".join([x for x in (avant, ", ".join(marques), description) if x])
+        text = f"{titre} {description}"
+        countries = detect_countries(text)
+        tags = analyse_badges(text, countries)
+        if rancon:
+            tags = f"🔥 {tags}".strip()
+        score, _ = compute_criticality(text)
+        score += 5
+        if rancon:
+            score += 5
+        if canaries:
+            score += 2
+        if KEV_ALWAYS_CRITICAL:
+            score = max(score, CRITICAL_THRESHOLD)
+        articles.append(
+            Article(
+                source=SOURCE_VULNCHECK,
+                title=titre,
+                link=link,
+                date=ajout,
+                category=ALERTS,
+                detail=detail,
+                tags=tags,
+                score=score,
+                severity=severity_badge(score),
+                countries=countries,
+                stack=detect_stack(text),
+                cves=tuple(sorted(extract_cves(titre) | extract_cves(description))),
+                ttps=detect_ttps(text),
+                actors=detect_actors(text),
+            )
+        )
+    articles.sort(key=lambda a: (a.score, a.date), reverse=True)
+    log.info("%s: %d new", SOURCE_VULNCHECK, len(articles))
+    return articles[:MAX_VULNCHECK], None
+
+
 def collect_cisa_kev(session: requests.Session, seen: set[str]):
     url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     try:
@@ -5545,6 +5675,11 @@ def main() -> int:
             log.exception("%s: unexpected failure", SOURCE_EUVD)
             results.append(([], f"{SOURCE_EUVD}: unexpected error ({type(exc).__name__})"))
         try:
+            results.append(collect_vulncheck_kev(session, since))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("%s: unexpected failure", SOURCE_VULNCHECK)
+            results.append(([], f"{SOURCE_VULNCHECK}: unexpected error ({type(exc).__name__})"))
+        try:
             results.append(collect_redhat(session, since))
         except Exception as exc:  # noqa: BLE001
             log.exception("%s: unexpected failure", SOURCE_REDHAT)
@@ -6033,6 +6168,11 @@ def main_alert() -> int:
     except Exception as exc:  # noqa: BLE001
         log.exception("%s: unexpected failure", SOURCE_EUVD)
         results.append(([], f"{SOURCE_EUVD}: unexpected error ({type(exc).__name__})"))
+    try:
+        results.append(collect_vulncheck_kev(session, since))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("%s: unexpected failure", SOURCE_VULNCHECK)
+        results.append(([], f"{SOURCE_VULNCHECK}: unexpected error ({type(exc).__name__})"))
     try:
         results.append(collect_redhat(session, since))
     except Exception as exc:  # noqa: BLE001

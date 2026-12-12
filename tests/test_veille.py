@@ -915,7 +915,7 @@ def _collecteurs_appeles(fonction) -> set[str]:
 
 
 def test_chaque_collecteur_api_est_declare_dans_le_total():
-    """Dix collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
+    """Onze collecteurs tournent : un nom absent de EXTRA_SOURCE_NAMES sous-compte le total.
 
     C'est le cas Red Hat : `collect_redhat` etait appele a chaque passage mais son nom ne
     figurait pas dans la liste, donc le total affiche ignorait une source reellement lue.
@@ -936,6 +936,7 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
         "collect_ransomware_victims": veille.SOURCE_RANSOMWARE_API,
         "collect_redhat": veille.SOURCE_REDHAT,
         "collect_siemens": veille.SOURCE_SIEMENS,
+        "collect_vulncheck_kev": veille.SOURCE_VULNCHECK,
     }
     fonctions = {nom for nom in dir(veille) if nom.startswith("collect_")}
     fonctions -= {"collect_rss", "collect_source"}       # lectures de flux, pas des API

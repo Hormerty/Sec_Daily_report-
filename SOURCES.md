@@ -25,11 +25,20 @@ publication rhythm; they are lookup tables, and they carry their own terms.
 | **CVE List V5** (`cvelistV5`) | CVE records the day they are published, with their `affected` products | [CVE Program Terms of Use](https://www.cve.org/Legal/TermsOfUse) |
 | **EPSS** (FIRST) | exploitation probability | to confirm before redistribution |
 | **EUVD** (ENISA) | European vulnerability database | to confirm before redistribution |
+| **VulnCheck KEV** | exploited-in-the-wild, earlier and broader than CISA KEV | free, attribution to VulnCheck required |
+
+**[VulnCheck KEV](https://www.vulncheck.com/kev) <!-- statut: accepte -->** is the seventh: a
+Community catalogue of exploited vulnerabilities, broader than CISA's (6 353 entries on
+12 December 2026) and earlier (CVE-2026-140097 was listed on 1 December; CISA added it on the
+11th). The Community tier is free; the API needs a token from console.vulncheck.com, stored like
+the other API keys, and the terms ask for prominent attribution to VulnCheck. The collector keeps
+two signals only — observed by the canaries, or known ransomware use — and drops what CISA already
+lists, so the report gains the early warning without a second copy of the same catalogue.
 
 The CVE Program Terms of Use are precise rather than vague: they grant a perpetual, worldwide,
 royalty-free, irrevocable licence to reproduce, prepare derivative works of, and distribute the
 CVE List, **provided every copy reproduces MITRE's copyright designation and the licence itself**.
-That is permissive enough for this project, and it is the only one of the six that asks anything in
+That is permissive enough for this project, and it is the only one of the seven that asks anything in
 return.
 
 Consequences for the code, when the CVE collector is written:
@@ -273,7 +282,7 @@ not a source for a daily brief, and it would mean sending the user's dependency 
 third party. Left out, but worth remembering if the stack ever accepts a lockfile.
 
 What both do well is deduplicate per vulnerability and merge severity data. That is precisely
-what the engine already does across its 198 sources (188 RSS feeds and 10 API collectors), with
+what the engine already does across its 199 sources (188 RSS feeds and 11 API collectors), with
 the country provenance kept.
 
 **[CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5) <!-- statut: accepte -->: the official CVE List.**

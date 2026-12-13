@@ -84,4 +84,6 @@ it. The habit is written down here so that no session has to ask for it:
 
 6. **Measure a new limit against the real payload.** A bound introduced by a fix is a claim of its own: the VulnCheck decompressed ceiling set to 48 MB was below the real 101 MB catalogue and silenced the source for a day. A threshold ships with the measurement that justifies it, and with a floor test.
 
+7. **Respect the provenance of the vendored component.** A finding that points at `vendor/veille.py` is reproduced on the vendored bytes, fixed in this repository, then pinned again: the commit is pushed first, `tools/fetch_engine.py --sha` copies the new bytes, `--verify` (and `--verify --reseau` for provenance) must pass, and a compatibility test on the application side must be red on the old copy. Hand-editing `vendor/veille.py` or `engine.json` is never a fix: `engine.verifier()` and the compatibility suite refuse a lock that no longer describes the bytes.
+
 The same rule exists on the application side, in `docs/RELEASE.md`.

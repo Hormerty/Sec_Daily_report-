@@ -386,7 +386,7 @@ COUNTRIES: dict[str, dict] = {
         "name": "France",
         "flag": "🇫🇷",
         "keywords": [
-            "france", "french", "français", "francais", "paris", "montpellier",
+            "france", "french", "français", "francais", "paris",
         ],
         "links": [
             ("CERT-FR", "https://www.cert.ssi.gouv.fr/"),
@@ -398,7 +398,7 @@ COUNTRIES: dict[str, dict] = {
         "flag": "🇩🇪",
         "keywords": [
             "germany", "allemagne", "deutschland", "german", "allemand",
-            "berlin", "munich", "münchen", "ehningen", "böblingen", "boeblingen",
+            "berlin", "munich", "münchen",
         ],
         "links": [
             ("BSI", "https://www.bsi.bund.de/"),
@@ -435,7 +435,6 @@ COUNTRIES: dict[str, dict] = {
         "flag": "🇮🇹",
         "keywords": [
             "italy", "italie", "italian", "italien", "rome", "milan", "milano",
-            "segrate",
         ],
         "links": [
             ("CSIRT Italia", "https://www.csirt.gov.it/"),
@@ -565,7 +564,7 @@ COUNTRIES: dict[str, dict] = {
         "flag": "🇬🇧",
         "keywords": [
             "united kingdom", "britain", "great britain", "england", "royaume-uni",
-            "british", "britannique", "london", "hursley", "uk",
+            "british", "britannique", "london", "uk",
         ],
         "links": [
             ("NCSC UK", "https://www.ncsc.gov.uk/"),

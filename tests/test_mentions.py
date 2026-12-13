@@ -29,7 +29,8 @@ def test_un_titre_ne_declenche_pas_de_mention(monkeypatch):
         {"type": "discord", "url": "https://discord.com/api/webhooks/1234567890/abcdef"},
     ])
 
-    veille.poster_alertes("Titre <!channel> <!here> @everyone <!subteam^S123>")
+    veille.poster_alertes("Titre <!channel> <!here> @everyone <!subteam^S123> "
+                         "<!channel|all> <!here|ici> <@U123>")
 
     slack = next(charge for url, charge in captures if "slack" in url)
     discord = next(charge for url, charge in captures if "discord" in url)
@@ -37,6 +38,9 @@ def test_un_titre_ne_declenche_pas_de_mention(monkeypatch):
     assert "<!channel>" not in slack["text"]
     assert "<!here>" not in slack["text"]
     assert "<!subteam^S123>" not in slack["text"]
+    assert "<!channel|all>" not in slack["text"]
+    assert "<!here|ici>" not in slack["text"]
+    assert "<@U123>" not in slack["text"]
     assert "&lt;!channel&gt;" in slack["text"]
     # Discord : les mentions sont desactivees dans la charge elle-meme.
     assert discord["allowed_mentions"] == {"parse": []}

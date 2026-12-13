@@ -6273,7 +6273,7 @@ def _cible_utilisable(cible: dict) -> bool:
 
 
 #: Balises de diffusion Slack qu'un titre de flux pourrait faire declencher.
-_MENTIONS_SLACK = re.compile(r"<!\s*(?:here|channel|everyone|subteam\^[^>]*)\s*>|<@[^>]*>", re.IGNORECASE)
+_MENTIONS_SLACK = re.compile(r"<![^>]*>|<@[^>]*>", re.IGNORECASE)
 
 
 def _sans_mentions_slack(texte: str) -> str:

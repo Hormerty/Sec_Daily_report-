@@ -82,4 +82,6 @@ it. The habit is written down here so that no session has to ask for it:
 5. **Record the decision** in the handover, in the same words as the answer, so the next session
    does not triage it again.
 
+6. **Measure a new limit against the real payload.** A bound introduced by a fix is a claim of its own: the VulnCheck decompressed ceiling set to 48 MB was below the real 101 MB catalogue and silenced the source for a day. A threshold ships with the measurement that justifies it, and with a floor test.
+
 The same rule exists on the application side, in `docs/RELEASE.md`.

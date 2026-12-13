@@ -1636,7 +1636,7 @@ SOURCE_VULNCHECK = "VulnCheck KEV"
 VULNCHECK_URL = "https://api.vulncheck.com/v3/backup/vulncheck-kev"
 VULNCHECK_FICHIER = "vulncheck_known_exploited_vulnerabilities.json"
 #: Le catalogue complet pese ~24 Mo compresses (101 461 412 octets decompresses, mesure du
-#: 13 decembre 2026) et grossit : plafond dedie au double de la mesure, comme Elastic.
+#: 13 decembre 2026) et grossit : plafond dedie, plus de deux fois la mesure, comme Elastic.
 TAILLE_MAX_VULNCHECK = 64_000_000
 #: Plafond de la taille **decompressee** du catalogue : le zip borne ci-dessus peut contenir
 #: bien plus que ce qu'il pese, et `getinfo` le dit avant la lecture. Mesure du 13 decembre

@@ -2260,14 +2260,15 @@ def marqueur_lu() -> str | None:
 
 
 def _marquer_journee(conn: sqlite3.Connection | None, jour: str) -> None:
-    """Retient le jour envoye : la base, et le marqueur fichier quand elle manque.
+    """Retient le jour envoye : la base, et le marqueur fichier dans tous les cas.
 
-    La base est la reference. Le marqueur n'entre en jeu que si `open_db()` a rendu `None` :
-    c'est le seul cas ou la garde anti-doublon n'avait rien pour retenir le jour, et elle
-    echouait alors ouverte.
+    Le marqueur n'est pas un repli de `conn is None` : une base en lecture seule accepte la
+    connexion, rend `None` a la lecture et refuse l'ecriture — la garde n'aurait alors ni base
+    ni marqueur. Il est donc ecrit a chaque envoi, et lu quand la base n'a rien pour ce jour ;
+    la base reste la reference quand elle repond, et un marqueur d'hier ne bloque rien.
     """
     meta_set(conn, META_DERNIERE_VEILLE, jour)
-    if conn is None and not _write_json_atomic(MARQUEUR_DERNIERE_VEILLE, {"date": jour}):
+    if not _write_json_atomic(MARQUEUR_DERNIERE_VEILLE, {"date": jour}):
         log.warning("Marqueur %s non ecrit : la garde anti-doublon ne tient que par la base",
                     MARQUEUR_DERNIERE_VEILLE)
 
@@ -2907,6 +2908,21 @@ class CorpsLu:
     donnees: bytes
 
 
+def _decoder_texte(donnees: bytes, encodage: str | None) -> str:
+    """Decode une page : l'encodage annonce, sinon UTF-8, sinon cp1252.
+
+    `requests` choisissait `apparent_encoding` (devine sur le corps) quand l'en-tete ne disait
+    rien. Le corps est ici lu en flux borne, donc on essaie dans l'ordre : une page latine sans
+    en-tete garde ses accents, et ses liens de decouverte restent lisibles.
+    """
+    for codec in (encodage or "utf-8", "utf-8", "cp1252"):
+        try:
+            return donnees.decode(codec)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return donnees.decode("utf-8", "replace")
+
+
 def fetch_feed(session: requests.Session, url: str, reader_only: bool = False,
                plafond: int | None = None):
     """Récupère un flux borné, avec une seconde tentative sous un agent de lecteur.
@@ -2992,7 +3008,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
             continue
     if page is not None:
         try:
-            texte = page.decode(page_encodage, "replace")
+            texte = _decoder_texte(page, page_encodage)
             # follow_redirects déjà appliqué par requests : une page d'accueil déplacée chez un
             # autre domaine nous donne directement la bonne base de résolution.
             base = f"{urlsplit(page_url).scheme}://{urlsplit(page_url).netloc}"
@@ -6000,11 +6016,9 @@ def _main_sous_verrou() -> int:
 
     # Garde de redondance : si le rapport du jour est déjà parti (créneaux précédents), on s'arrête
     # ici, avant toute collecte. FORCE_VEILLE=1 permet de passer outre (test ou envoi manuel voulu).
-    # Le marqueur fichier prend le relais quand la base est indisponible : sans lui, la garde
-    # échouait ouverte et deux créneaux le même jour envoyaient deux fois.
-    derniere = meta_get(conn, META_DERNIERE_VEILLE)
-    if derniere is None and conn is None:
-        derniere = marqueur_lu()
+    # La base est la référence ; le marqueur fichier prend le relais quand elle n'a rien pour ce
+    # jour — base absente, en lecture seule, corrompue ou revenue après un envoi sans base.
+    derniere = meta_get(conn, META_DERNIERE_VEILLE) or marqueur_lu()
     if not FORCE_VEILLE and derniere == today:
         log.info("Daily report already sent on %s: nothing to do.", today)
         if conn is not None:

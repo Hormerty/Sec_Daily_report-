@@ -1252,8 +1252,9 @@ def test_la_journee_envoyee_est_ecrite_meme_sans_base(monkeypatch, tmp_path):
                       .read_text(encoding="utf-8"))["date"] == "2026-12-13"
 
 
-def test_le_marqueur_ne_sert_que_si_la_base_manque(monkeypatch, tmp_path):
-    """La base est la reference : le marqueur ne doit pas devenir une seconde source de verite."""
+def test_le_marqueur_est_ecrit_meme_quand_la_base_repond(monkeypatch, tmp_path):
+    """Une base en lecture seule accepte la connexion et refuse l'ecriture : le marqueur doit
+    etre ecrit a chaque envoi, sinon la garde n'a rien pour ce jour."""
     monkeypatch.chdir(tmp_path)
     conn = sqlite3.connect(tmp_path / "stats.db")
     conn.execute("CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT)")
@@ -1262,7 +1263,32 @@ def test_le_marqueur_ne_sert_que_si_la_base_manque(monkeypatch, tmp_path):
     finally:
         conn.close()
 
-    assert not (tmp_path / "derniere_veille.json").exists()
+    assert json.loads((tmp_path / "derniere_veille.json")
+                      .read_text(encoding="utf-8"))["date"] == "2026-12-13"
+
+
+def test_la_garde_lit_le_marqueur_quand_la_base_n_a_pas_le_jour(monkeypatch, tmp_path):
+    """Base revenue le meme jour apres un envoi sans base : le marqueur doit encore tenir.
+
+    `meta_get` rend None (table vide) et la connexion existe : sans le marqueur, la garde
+    repart et le rapport part deux fois.
+    """
+    monkeypatch.chdir(tmp_path)
+    jour = datetime.now(veille.TZ).date().isoformat()
+    (tmp_path / "derniere_veille.json").write_text(json.dumps({"date": jour}), encoding="utf-8")
+    conn = sqlite3.connect(tmp_path / "stats.db")
+    conn.execute("CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT)")
+    conn.commit()
+
+    monkeypatch.setattr(veille, "validate_config", lambda: ("u", "p", "destinataire"))
+    monkeypatch.setattr(veille, "open_db", lambda: conn)
+    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
+    monkeypatch.setattr(veille, "load_seen_links", lambda: [])
+    monkeypatch.setattr(veille, "collect_cisa_kev",
+                        lambda *a, **k: pytest.fail("la collecte a ete lancee malgre la garde"))
+
+    assert veille._main_sous_verrou() == 0
 
 
 def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
@@ -2556,6 +2582,13 @@ def test_le_403_nvd_ne_lit_que_le_debut_du_corps(monkeypatch):
     assert veille.fetch_cvss(Session(), "CVE-2026-0003") == (None, True, None)
     assert sum(lus) <= 160
     assert reponse.fermee
+
+
+def test_une_page_latine_sans_entete_garde_ses_accents():
+    """S-18 : `page.text` utilisait apparent_encoding ; le decodeur borne garde le cp1252."""
+    assert veille._decoder_texte("é".encode("cp1252"), None) == "é"
+    assert veille._decoder_texte("é".encode("cp1252"), "utf-8") == "é"      # en-tete faux
+    assert veille._decoder_texte(b"ok", "encodage-inconnu") == "ok"          # codec inconnu
 
 
 def test_discover_feed_survit_a_une_erreur_locale():

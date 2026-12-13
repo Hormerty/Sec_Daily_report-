@@ -1,0 +1,65 @@
+"""S-23 : les dependances du CI sont verrouillees, et les workflows le disent.
+
+Le job qui envoie le rapport detient EMAIL_PASSWORD et GITHUB_TOKEN (`contents: write`) et parse
+des flux non fiables ; il installait `requirements.txt` sans verrou des transitives ni empreintes.
+Les verrous sont generes par pip-compile (`--generate-hashes`) et cites par les quatre workflows.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parents[1]
+WORKFLOWS = RACINE / ".github" / "workflows"
+
+#: Le motif d'une exigence epinglee en tete de ligne, comme pip-compile l'ecrit.
+EXIGENCE = re.compile(r"^([A-Za-z0-9_.-]+==[^\s\\]+)")
+EMPREINTE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
+
+
+def _exigences(verrou: Path) -> dict[str, list[str]]:
+    """Les exigences d'un verrou et leurs empreintes : `nom==version` -> liste."""
+    exigences: dict[str, list[str]] = {}
+    courant = None
+    for ligne in verrou.read_text(encoding="utf-8").splitlines():
+        trouve = EXIGENCE.match(ligne)
+        if trouve:
+            courant = trouve.group(1)
+            exigences[courant] = []
+        elif courant:
+            empreinte = EMPREINTE.search(ligne)
+            if empreinte:
+                exigences[courant].append(empreinte.group(1))
+    return exigences
+
+
+def test_les_verrous_portent_leurs_empreintes_et_leurs_pins_directs():
+    runtime = _exigences(RACINE / "requirements-ci.lock")
+    dev = _exigences(RACINE / "requirements-dev.lock")
+
+    for ligne in (RACINE / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        ligne = ligne.strip()
+        if ligne and not ligne.startswith("#"):
+            assert ligne in runtime, f"{ligne} absent de requirements-ci.lock"
+    directes_dev = (RACINE / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+    for ligne in directes_dev:
+        ligne = ligne.strip()
+        if ligne and not ligne.startswith("#"):
+            assert ligne in dev, f"{ligne} absent de requirements-dev.lock"
+
+    # Une exigence sans empreinte rendrait `--require-hashes` inoperant pour elle.
+    for nom, empreintes in {**runtime, **dev}.items():
+        assert empreintes, f"{nom} sans empreinte"
+
+
+def test_les_workflows_installent_par_empreintes():
+    attendus = {
+        "main.yml": "requirements-ci.lock",
+        "alerte.yml": "requirements-ci.lock",
+        "verifier.yml": "requirements-dev.lock",
+        "codeql.yml": "requirements-dev.lock",
+    }
+    for nom, verrou in attendus.items():
+        texte = (WORKFLOWS / nom).read_text(encoding="utf-8")
+        assert f"--require-hashes -r {verrou}" in texte, nom
+        assert "pip install -r requirements.txt" not in texte, nom

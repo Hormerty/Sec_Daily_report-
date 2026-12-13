@@ -44,10 +44,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: requirements-ci.lock
  
       - name: Dépendances
-        run: pip install -r requirements.txt
+        # Verrou a empreintes : le job detient EMAIL_PASSWORD, GITHUB_TOKEN (contents:
+        # write) et parse des flux non fiables (S-23).
+        run: pip install --require-hashes -r requirements-ci.lock
 
       # Contrôles hors ligne du code : aucune dépendance, aucun réseau (stubs feedparser/requests).
       # continue-on-error : un contrôle rouge ne doit jamais empêcher l'envoi du rapport.
@@ -60,7 +62,7 @@ jobs:
       - name: "Tests pytest (non bloquants)"
         continue-on-error: true
         run: |
-          pip install -r requirements-dev.txt
+          pip install --require-hashes -r requirements-dev.lock
           python -m pytest -q || echo "::warning::Tests pytest en echec"
  
       - name: "Restaurer l'état (branche data)"

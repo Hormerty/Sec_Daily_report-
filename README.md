@@ -213,6 +213,24 @@ The dict order is the order the sections appear in the report, and each one keep
 
 ---
 
+## Dependencies
+
+`requirements.txt` pins the two runtime dependencies, but CI never installs it directly. The four
+workflows install a lock with `pip install --require-hashes`: `requirements-ci.lock` in `main.yml`
+and `alerte.yml` — the jobs that hold `EMAIL_PASSWORD` and a write-scoped `GITHUB_TOKEN` while they
+parse untrusted feeds — and `requirements-dev.lock` in `verifier.yml` and `codeql.yml`. Every
+transitive package is pinned by version **and** SHA-256, so a swapped release or a typosquatted
+pick-up fails the install instead of running in the job that holds the secrets (audit finding S-23).
+
+`tests/test_dependances.py` fails if a workflow goes back to `-r requirements.txt`, or if a lock
+entry loses its hashes. After changing a requirement, regenerate both locks and commit them with
+the change:
+
+```bash
+pip-compile --generate-hashes --output-file requirements-ci.lock requirements.txt
+pip-compile --generate-hashes --output-file requirements-dev.lock requirements.txt requirements-dev.txt
+```
+
 ## Tests
 
 ```bash

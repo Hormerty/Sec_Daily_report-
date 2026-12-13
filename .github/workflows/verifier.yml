@@ -35,12 +35,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+          cache-dependency-path: requirements-dev.lock
 
       - name: Dépendances
-        run: pip install -r requirements.txt -r requirements-dev.txt
+        run: pip install --require-hashes -r requirements-dev.lock
 
       # Bloquants ici, contrairement aux workflows de veille : c'est tout l'intérêt de la chose.
       - name: Contrôles hors ligne

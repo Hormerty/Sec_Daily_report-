@@ -4,6 +4,7 @@ Plain functions only: they run under pytest (`python -m pytest -q`) and can also
 be called directly by a small runner, so no fixture is required.
 """
 import json
+import logging
 import os
 import re
 import socket
@@ -1144,7 +1145,10 @@ def test_poster_alertes_parle_a_chaque_canal(monkeypatch):
         def raise_for_status(self):
             return None
 
-    def faux_post(url, json=None, timeout=None, allow_redirects=None):
+        def close(self):
+            return None
+
+    def faux_post(url, json=None, timeout=None, allow_redirects=None, **options):
         envois.append((url, json))
         return Reponse()
 
@@ -1189,6 +1193,9 @@ def _reponse_webhook(code: int, entetes: dict | None = None):
             if self.status_code >= 400:
                 raise requests.HTTPError(f"HTTP {self.status_code}")
 
+        def close(self):
+            return None
+
     return Reponse()
 
 
@@ -1197,7 +1204,7 @@ def _poster_un_webhook(monkeypatch, codes, attentes=None, entetes=None):
     appels = []
     restants = list(codes)
 
-    def faux_post(url, json=None, timeout=None, allow_redirects=None):
+    def faux_post(url, json=None, timeout=None, allow_redirects=None, **options):
         appels.append(allow_redirects)
         return _reponse_webhook(restants.pop(0), entetes)
 
@@ -1257,7 +1264,7 @@ def test_poster_alertes_reessaie_une_connexion_coupee(monkeypatch):
     """Une coupure reseau est passagere : elle merite le meme reessai qu'un 5xx."""
     appels = []
 
-    def faux_post(url, json=None, timeout=None, allow_redirects=None):
+    def faux_post(url, json=None, timeout=None, allow_redirects=None, **options):
         appels.append(1)
         if len(appels) < 3:
             raise requests.ConnectionError("Remote end closed connection")
@@ -1912,7 +1919,7 @@ def test_les_promotions_ne_sont_pas_de_la_veille():
 
 
 """Tests de la tendance honnete : mediane, amorcage, seuil de comparaison."""
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
@@ -2455,6 +2462,9 @@ def test_le_csv_epss_tient_dans_son_propre_plafond():
         def get(self, *arguments, **options):
             return Reponse([compresse])
 
+    # Mesure du 13 decembre 2026 : 12 994 125 octets decompresses. Le plafond doit couvrir
+    # le fichier reel avec de la marge, pas seulement la simulation ci-dessous (m-102).
+    assert veille.TAILLE_MAX_EPSS >= 2 * 12_994_125
     assert veille._load_epss_bulk(Session()) == {"CVE-2026-0001": 0.5}
 
 
@@ -3048,3 +3058,64 @@ def test_un_bug_du_courriel_n_est_pas_masque_par_le_webhook(monkeypatch):
     with pytest.raises(ValueError):
         veille.main_alert()
     assert memorisees == []
+
+
+# --- Audit du 13 decembre 2026 : journal, webhook, troncature, XXE -------------------
+def test_le_journal_ne_porte_jamais_le_type_brut_d_un_webhook(monkeypatch, caplog):
+    """C-101 : un `type` mal rempli peut contenir l'URL du webhook ; il ne doit pas finir au journal."""
+    secret = "https://hooks.slack.com/services/TOPSECRET"
+    monkeypatch.setattr(veille, "_cibles_webhooks",
+                        lambda: [{"type": secret, "url": "https://exemple.invalid/x"}])
+
+    with caplog.at_level(logging.WARNING):
+        veille.poster_alertes("texte")
+
+    assert "TOPSECRET" not in caplog.text
+    assert "Canal 1" in caplog.text
+
+
+def test_une_reponse_de_webhook_n_est_pas_lue(monkeypatch):
+    """M-102 : seul le statut compte ; le corps ne doit pas etre charge."""
+    class Reponse:
+        status_code = 200
+        headers = {}
+        ferme = False
+
+        def close(self):
+            self.ferme = True
+
+        @property
+        def content(self):
+            raise AssertionError("le corps ne doit pas etre lu")
+
+    reponse = Reponse()
+    monkeypatch.setattr(veille.requests, "post", lambda *a, **k: reponse)
+
+    assert veille._poster_webhook("https://exemple.invalid/hook", {}) == (200, "")
+    assert reponse.ferme
+
+
+def test_la_troncature_dit_ce_qu_elle_garde(caplog):
+    """M-1 : le journal doit dire « kept K of N », pas seulement « N new »."""
+    with caplog.at_level(logging.INFO):
+        gardees = veille._plafonner(list(range(5)), 2, "X")
+
+    assert gardees == [0, 1]
+    assert "2 kept of 5" in caplog.text
+
+
+def test_un_flux_a_entite_externe_ne_lit_pas_le_fichier(tmp_path):
+    """XXE : feedparser desactive les entites externes ; le fichier ne doit jamais etre lu."""
+    import feedparser
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOPSECRET", encoding="utf-8")
+    flux = ("<?xml version=\"1.0\"?><!DOCTYPE rss [<!ENTITY xxe SYSTEM \"file://"
+            + secret.as_posix() + "\">]><rss version=\"2.0\"><channel><title>&xxe;</title>"
+            "<item><title>&xxe;</title><link>https://exemple.invalid/a</link></item>"
+            "</channel></rss>")
+
+    parse = feedparser.parse(flux.encode())
+
+    titres = " ".join(str(entree.get("title", "")) for entree in parse.entries)
+    assert "TOPSECRET" not in titres

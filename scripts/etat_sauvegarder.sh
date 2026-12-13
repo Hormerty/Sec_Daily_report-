@@ -8,7 +8,7 @@ FICHIERS=(seen.json stats.db kev_cache.json ssvc_cache.json alertes_envoyees.jso
 REMOTE="${ETAT_REMOTE:-}"
 if [ -z "$REMOTE" ]; then
   : "${GH_TOKEN:?GH_TOKEN manquant}"
-  REMOTE="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+  REMOTE="https://${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
 fi
 
 SRC="$PWD"
@@ -33,7 +33,10 @@ git add -A
 git commit -q -m "état $(date -u +%F)"
 
 for i in 1 2 3; do
-  if git push -q --force "$REMOTE" "$BRANCHE"; then
+  # Le jeton passe par un helper de credentials, pas par l'URL : sinon il apparait dans
+  # /proc/<pid>/cmdline et dans tout `ps` (m-101, audit du 13 decembre 2026).
+  if git -c credential.helper='!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f' \
+       push -q --force "$REMOTE" "$BRANCHE"; then
     echo "État sauvegardé sur '$BRANCHE' ($n fichier(s))."
     exit 0
   fi

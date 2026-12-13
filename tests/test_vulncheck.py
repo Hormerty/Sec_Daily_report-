@@ -170,3 +170,8 @@ def test_le_plafond_decompresse_laisse_passer_le_vrai_catalogue():
     """Mesure du 13/12/2026 : 101 461 412 octets decompresses. Un plafond plus bas rend la
     source muette a chaque run, sans erreur visible dans le rapport."""
     assert veille.TAILLE_MAX_CATALOGUE >= 128_000_000
+
+
+def test_le_plafond_de_telechargement_couvre_le_catalogue_mesure():
+    """M-1 : 101 461 412 octets decompresses pour ~24,16 Mo telecharges le 13/12/2026."""
+    assert veille.TAILLE_MAX_VULNCHECK >= 2 * 24_157_479

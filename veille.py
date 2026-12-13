@@ -1635,8 +1635,9 @@ SOURCE_GCP = "GCP (bulletins)"
 SOURCE_VULNCHECK = "VulnCheck KEV"
 VULNCHECK_URL = "https://api.vulncheck.com/v3/backup/vulncheck-kev"
 VULNCHECK_FICHIER = "vulncheck_known_exploited_vulnerabilities.json"
-#: Le catalogue complet pese ~6 Mo aujourd'hui, et grossit : plafond dedie, comme Elastic.
-TAILLE_MAX_VULNCHECK = 24_000_000
+#: Le catalogue complet pese ~24 Mo compresses (101 461 412 octets decompresses, mesure du
+#: 13 decembre 2026) et grossit : plafond dedie au double de la mesure, comme Elastic.
+TAILLE_MAX_VULNCHECK = 64_000_000
 #: Plafond de la taille **decompressee** du catalogue : le zip borne ci-dessus peut contenir
 #: bien plus que ce qu'il pese, et `getinfo` le dit avant la lecture. Mesure du 13 decembre
 #: 2026 : 101 461 412 octets decompresses pour ~24 Mo telecharges (facteur 4,2) ; 48 Mo
@@ -2394,7 +2395,7 @@ def source_statuses(conn: sqlite3.Connection | None, today: datetime) -> list[di
             jours = sorted({d for d in (dates or "").split(",") if d})
             if len(jours) >= 3:
                 ecarts = [(datetime.fromisoformat(b).date() - datetime.fromisoformat(a).date()).days
-                          for a, b in zip(jours, jours[1:])]
+                          for a, b in zip(jours, jours[1:], strict=False)]
                 ecarts = [e for e in ecarts if e > 0]
                 if ecarts:
                     cadences[source] = sorted(ecarts)[len(ecarts) // 2]
@@ -2402,7 +2403,7 @@ def source_statuses(conn: sqlite3.Connection | None, today: datetime) -> list[di
         return []
 
     etats = []
-    for (nom, url, dernier_ok, dernier_article, echecs, type_erreur, erreur,
+    for (nom, url, _dernier_ok, dernier_article, echecs, type_erreur, erreur,
          total, candidat) in lignes:
         cadence = cadences.get(nom, 1)
         seuil = max(7, cadence * 3)
@@ -2803,6 +2804,8 @@ def lire_borne(reponse, plafond: int | None = None, delai: float | None = None) 
     monter le processus a plusieurs Go sans nommer la source fautive. La lecture se fait par
     morceaux et s'arrete au plafond ; un `Content-Length` deja trop grand est refuse avant.
     `delai` borne la duree totale : un serveur qui distille ne tient pas la requete ouverte.
+    Une lecture bloquee dans `iter_content` n'est preemptee qu'au delai de la session
+    (15 s) : le depassement est borne par `budget` plus ce delai (M-101).
     """
     plafond = TAILLE_MAX_REPONSE if plafond is None else plafond
     budget = DELAI_TOTAL_REPONSE if delai is None else delai
@@ -3273,7 +3276,19 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
     articles.sort(key=lambda a: (a.score, a.date), reverse=True)
     log.info("%s: %d new%s", source["name"], len(articles),
              f", {skipped} off-topic skipped" if skipped else "")
-    return articles[: source.get("max", MAX_PER_SOURCE)], None
+    return _plafonner(articles, source.get("max", MAX_PER_SOURCE), source["name"]), None
+
+
+def _plafonner(articles: list[Article], plafond: int, nom: str) -> list[Article]:
+    """Coupe `articles` au plafond **en le disant** : une source tronquee doit se voir.
+
+    Le journal annoncait « N new » avant la coupe : un operateur ne pouvait pas savoir que
+    des articles avaient ete ecartes (M-1, audit du 13 decembre 2026).
+    """
+    if len(articles) <= plafond:
+        return articles
+    log.info("%s: %d kept of %d (cap %d)", nom, plafond, len(articles), plafond)
+    return articles[:plafond]
 
 
 def collect_source(source: dict, since: datetime, seen: set[str]) -> tuple[list[Article], str | None]:
@@ -4144,7 +4159,7 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
         )
     articles.sort(key=lambda a: (a.score, a.date), reverse=True)
     log.info("%s: %d new", SOURCE_VULNCHECK, len(articles))
-    return articles[:MAX_VULNCHECK], None
+    return _plafonner(articles, MAX_VULNCHECK, SOURCE_VULNCHECK), None
 
 
 def collect_cisa_kev(session: requests.Session, seen: set[str]):
@@ -4228,7 +4243,7 @@ def collect_cisa_kev(session: requests.Session, seen: set[str]):
         )
     articles.sort(key=lambda a: (a.score, a.date), reverse=True)
     log.info("CISA KEV: %d new", len(articles))
-    return articles[:MAX_KEV], None
+    return _plafonner(articles, MAX_KEV, "CISA KEV"), None
 
 
 def _read_metasploit_cache() -> set[str]:
@@ -4572,7 +4587,7 @@ def collect_github_advisories(session: requests.Session, since: datetime):
         )
     articles.sort(key=lambda a: (a.score, a.date), reverse=True)
     log.info("GitHub Advisory: %d new", len(articles))
-    return articles[:MAX_KEV], None
+    return _plafonner(articles, MAX_KEV, "GitHub Advisory"), None
 
 
 def top_vendors(vulns: list[dict], today: str, days: int = VENDORS_DAYS,
@@ -5522,7 +5537,7 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
         lines.append("No item mentioned an IBM country in this window.")
     if SHOW_COUNTRY_LINKS:
         lines.append("\n##### NATIONAL CERT & TRUSTED SOURCES #####")
-        for code, info in COUNTRIES.items():
+        for _code, info in COUNTRIES.items():
             lines.append(f"{info['flag']} {info['name']} — {_country_links_text(info)}")
 
     if vendors:
@@ -5963,6 +5978,7 @@ def verrou_etat(nom: str = ".moteur.verrou"):
     passent pas par lui : deux collectes pouvaient partir du meme `seen.json` perime et se
     remplacer. Ce verrou couvre le run entier, pas seulement `os.replace`.
     """
+    fichier = None
     try:
         fichier = open(nom, "a+b")
         # Windows refuse de verrouiller un octet qui n'existe pas : le verrou a besoin d'un
@@ -5973,6 +5989,11 @@ def verrou_etat(nom: str = ".moteur.verrou"):
             fichier.flush()
     except OSError as exc:
         log.warning("Verrou d'etat indisponible (%s) : le run continue", exc)
+        # `open` a pu reussir et `seek`/`write` echouer : le descripteur doit etre ferme ici,
+        # sinon il reste ouvert jusqu'au ramassage (CodeQL py/file-not-closed).
+        if fichier is not None:
+            with contextlib.suppress(OSError):
+                fichier.close()
         yield
         return
     try:
@@ -6415,11 +6436,16 @@ def _poster_webhook(url: str, charge: dict) -> tuple[int, str]:
     for tentative in range(1, _ESSAIS_WEBHOOK + 1):
         reponse = None
         try:
-            reponse = requests.post(url, json=charge, timeout=15, allow_redirects=False)
+            # `stream=True` : seul le statut nous interesse. Sans lui, `requests` lit le
+            # corps entier avant de rendre la main, et un point de terminaison hostile
+            # pouvait gonfler la memoire du moteur (M-102, audit du 13 decembre 2026).
+            reponse = requests.post(url, json=charge, timeout=15, allow_redirects=False,
+                                    stream=True)
         except requests.RequestException as exc:
             derniere = _raison_courte(exc)
         else:
             code = int(reponse.status_code)
+            reponse.close()
             if code not in _CODES_REESSAYABLES:
                 return code, ""
             derniere = f"HTTP {code}"
@@ -6433,37 +6459,43 @@ def poster_alertes(texte: str) -> int:
 
     Un webhook est un secret : l'URL suffit à publier. Un échec est journalisé et n'empêche
     pas les autres canaux. C'est un second canal : il double l'e-mail quand celui-ci part, et
-    le remplace quand il échoue.
+    le remplace quand celui-ci échoue — jamais l'inverse : un webhook qui échoue n'a pas de
+    repli courriel, l'alerte reste non mémorisée et repart au créneau suivant (limite S-13).
     """
     cibles = _cibles_webhooks()
     if not cibles:
         return 0
     publies = 0
-    for cible in cibles:
+    for position, cible in enumerate(cibles, 1):
         genre = str(cible.get("type") or "").lower()
         if not _cible_utilisable(cible):
-            log.warning("Canal %s incomplet ou inutilisable : ignore", genre or "?")
+            # `genre` vient de la configuration : ne jamais le journaliser tel quel, un
+            # `type` mal rempli peut contenir l'URL du webhook, donc son secret (C-101).
+            log.warning("Canal %d incomplet ou inutilisable : ignore", position)
             continue
         if genre == "slack":
+            nom = "Slack"
             url = str(cible["url"])
             charge = {"text": _sans_mentions_slack(texte)}
         elif genre == "discord":
+            nom = "Discord"
             url = str(cible["url"])
             charge = {"content": texte[:1900], "allowed_mentions": {"parse": []}}
         else:                   # telegram : token et chat garantis par _cible_utilisable
+            nom = "Telegram"
             url = f"https://api.telegram.org/bot{cible['token']}/sendMessage"
             charge = {"chat_id": str(cible["chat"]), "text": texte[:4000]}
         code, raison = _poster_webhook(url, charge)
         if 200 <= code < 300:
             publies += 1
-            log.info("Alerte publiee sur %s", genre)
+            log.info("Alerte publiee sur %s", nom)
         elif code:
             # Un 404, un 500 ou un webhook revoque produisait la meme ligne qu'un succes :
             # « Alerte publiee » alors que rien n'etait parti. Pour un canal d'alerte, c'est
             # le pire des messages.
-            log.warning("Alerte %s refusee : HTTP %s", genre, code)
+            log.warning("Alerte %s refusee : HTTP %s", nom, code)
         else:
-            log.warning("Alerte %s : %s", genre, raison or "aucun essai n'a abouti")
+            log.warning("Alerte %s : %s", nom, raison or "aucun essai n'a abouti")
     return publies
 
 

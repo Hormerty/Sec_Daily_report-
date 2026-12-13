@@ -90,3 +90,25 @@ def test_validate_config_sans_smtp_ne_demande_rien(monkeypatch):
         monkeypatch.delenv(cle, raising=False)
 
     assert veille.validate_config(smtp_requis=False) is None
+
+
+def test_check_country_links_ne_lit_pas_le_corps():
+    """S-04 : seul le statut sert ; le corps ne doit pas etre telecharge."""
+    appels = []
+
+    class Reponse:
+        status_code = 200
+
+        def close(self):
+            appels.append("ferme")
+
+    class Session:
+        def get(self, url, **options):
+            appels.append(options)
+            return Reponse()
+
+    assert veille.check_country_links(Session()) == 0
+
+    options = [entree for entree in appels if isinstance(entree, dict)]
+    assert options and all(entree.get("stream") is True for entree in options)
+    assert appels.count("ferme") == len(options)

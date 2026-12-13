@@ -371,7 +371,7 @@ kev_article.title = "CVE-2024-1234 : test KEV"
 
 with mock.patch.multiple(
     v,
-    validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+    validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
     collect_cisa_kev=lambda session, seen: ([kev_article], None),
@@ -407,7 +407,7 @@ print("Nominal pipeline (simulated): OK")
 enregistres = []
 with mock.patch.multiple(
     v,
-    validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+    validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
     meta_get=lambda *a, **k: "",
@@ -440,7 +440,7 @@ print("Quiet day (source state written): OK")
 # --- Pipeline dégradé (toutes les sources en erreur) -----------------------
 with mock.patch.multiple(
     v,
-    validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+    validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
     collect_cisa_kev=lambda session, seen: ([], "CISA KEV : boom"),
@@ -485,9 +485,23 @@ class FauxSMTP:
     def login(self, *a, **k):
         return None
 
-    def send_message(self, message):
-        FauxSMTP.message = message
-        message.as_string()  # vérifie l'encodage des en-têtes (sujet avec emoji)
+    def mail(self, sender):
+        return 250, b"OK"
+
+    def rcpt(self, recipient):
+        return 250, b"OK"
+
+    def data(self, contenu):
+        from email import message_from_bytes
+
+        FauxSMTP.message = message_from_bytes(contenu)
+        return 250, b"OK"
+
+    def quit(self):
+        pass
+
+    def close(self):
+        pass
 
 
 ancien_smtp = v.smtplib.SMTP_SSL
@@ -613,7 +627,7 @@ with tempfile.TemporaryDirectory() as dossier:
         envois = []
         with mock.patch.multiple(
             v,
-            validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+            validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
             load_seen_links=lambda: [],
             create_session=object,
             send_email=lambda *a, **k: envois.append(1),
@@ -1365,7 +1379,7 @@ with tempfile.TemporaryDirectory() as dossier:
     try:
         with mock.patch.multiple(
             v,
-            validate_config=lambda: ("bot@example.com", "secret", "dest@example.com"),
+            validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
             create_session=object,
             collect_cisa_kev=lambda session, seen: ([nouveau], None),
             collect_github_advisories=lambda session, since: ([], None),

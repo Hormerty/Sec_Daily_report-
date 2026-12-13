@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from email.charset import Charset
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email import policy as email_policy
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urljoin, urlsplit
@@ -5516,8 +5517,18 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
             continue
         # Phase 2 : le corps. Un refus explicite n'a rien livre ; une coupure apres DATA est
         # incertaine : le serveur a pu accepter le message avant que la confirmation n'arrive.
+        corps_en_cours = False
         try:
-            serveur.send_message(msg)
+            code, reponse = serveur.mail(sender)
+            if code != 250:
+                raise smtplib.SMTPSenderRefused(code, reponse, sender)
+            code, reponse = serveur.rcpt(recipient)
+            if code not in (250, 251):
+                raise smtplib.SMTPRecipientsRefused({recipient: (code, reponse)})
+            corps_en_cours = True
+            code, reponse = serveur.data(msg.as_bytes(policy=email_policy.SMTP))
+            if code != 250:
+                raise smtplib.SMTPDataError(code, reponse)
         except (smtplib.SMTPDataError, smtplib.SMTPRecipientsRefused,
                 smtplib.SMTPSenderRefused) as exc:
             last_error = exc
@@ -5526,7 +5537,13 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
                 time.sleep(5 * attempt)
             continue
         except (smtplib.SMTPException, OSError) as exc:
-            raise LivraisonIncertaine(f"livraison incertaine ({type(exc).__name__})") from exc
+            if corps_en_cours:
+                raise LivraisonIncertaine(f"livraison incertaine ({type(exc).__name__})") from exc
+            last_error = exc
+            log.warning("E-mail delivery: attempt %d/3 failed (%s)", attempt, exc)
+            if attempt < 3:
+                time.sleep(5 * attempt)
+            continue
         finally:
             with contextlib.suppress(Exception):
                 serveur.close()
@@ -6114,9 +6131,11 @@ def _main_sous_verrou() -> int:
                      PREVIEW_OUT, PREVIEW_OUT)
             return 0
 
+        incertain = False
         try:
             send_email(config, subject, html_report, text_report, copie="rapport")
         except LivraisonIncertaine as exc:
+            incertain = True
             # Le serveur a peut-etre accepte le message : renvoyer demain risquerait
             # un doublon. On marque la journee comme faite, et on le dit.
             log.error("E-mail : %s ; le rapport ne sera pas renvoye automatiquement", exc)
@@ -6133,6 +6152,10 @@ def _main_sous_verrou() -> int:
         reason = degradation_reason(errors)
         if reason:
             log.error("%s", reason)
+            return 1
+        if incertain:
+            # La journee est marquee pour ne pas dupliquer, mais le run reste rouge : le rapport
+            # n'est pas confirme, et le journal le dit.
             return 1
         return 0
     finally:
@@ -6250,7 +6273,7 @@ def _cible_utilisable(cible: dict) -> bool:
 
 
 #: Balises de diffusion Slack qu'un titre de flux pourrait faire declencher.
-_MENTIONS_SLACK = re.compile(r"<!\s*(?:here|channel|everyone|subteam\^[^>]*)\s*>", re.IGNORECASE)
+_MENTIONS_SLACK = re.compile(r"<!\s*(?:here|channel|everyone|subteam\^[^>]*)\s*>|<@[^>]*>", re.IGNORECASE)
 
 
 def _sans_mentions_slack(texte: str) -> str:
@@ -6564,7 +6587,7 @@ def _main_alert_sous_verrou() -> int:
             send_email(config, subject, html_body, text_body)
             courriel_envoye = True
         except LivraisonIncertaine as exc:
-            log.error("Alerte : %s ; etat non memorise, un prochain passage reessaiera", exc)
+            log.error("Alerte : %s ; le courriel n'est pas confirme", exc)
         except (OSError, smtplib.SMTPException) as exc:
             if not utilisables:
                 raise

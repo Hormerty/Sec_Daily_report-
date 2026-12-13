@@ -1732,7 +1732,19 @@ class _FauxSMTP:
     def login(self, *a, **k):
         pass
 
-    def send_message(self, message):
+    def mail(self, sender):
+        return 250, b"OK"
+
+    def rcpt(self, recipient):
+        return 250, b"OK"
+
+    def data(self, contenu):
+        return 250, b"OK"
+
+    def quit(self):
+        pass
+
+    def close(self):
         pass
 
 

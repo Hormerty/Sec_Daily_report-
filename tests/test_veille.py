@@ -1267,6 +1267,27 @@ def test_le_marqueur_est_ecrit_meme_quand_la_base_repond(monkeypatch, tmp_path):
                       .read_text(encoding="utf-8"))["date"] == "2026-12-13"
 
 
+def test_la_garde_bloque_quand_la_base_dit_le_jour(monkeypatch, tmp_path):
+    """La base seule suffit : le chemin historique ne doit pas dependre du marqueur."""
+    monkeypatch.chdir(tmp_path)
+    jour = datetime.now(veille.TZ).date().isoformat()
+    conn = sqlite3.connect(tmp_path / "stats.db")
+    conn.execute("CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT)")
+    conn.execute("INSERT INTO meta (cle, valeur) VALUES (?, ?)",
+                 (veille.META_DERNIERE_VEILLE, jour))
+    conn.commit()
+
+    monkeypatch.setattr(veille, "validate_config", lambda: ("u", "p", "destinataire"))
+    monkeypatch.setattr(veille, "open_db", lambda: conn)
+    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
+    monkeypatch.setattr(veille, "load_seen_links", lambda: [])
+    monkeypatch.setattr(veille, "collect_cisa_kev",
+                        lambda *a, **k: pytest.fail("la collecte a ete lancee malgre la garde"))
+
+    assert veille._main_sous_verrou() == 0
+
+
 def test_la_garde_lit_le_marqueur_quand_la_base_porte_une_autre_date(monkeypatch, tmp_path):
     """Base revenue avec son historique (date d'hier) apres un envoi sans base.
 

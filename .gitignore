@@ -5,6 +5,8 @@ kev_cache.json
 ssvc_cache.json
 alertes_envoyees.json
 metasploit_cache.json
+# Marqueur de secours de la garde anti-doublon, ecrit quand la base est indisponible.
+derniere_veille.json
 
 # Python
 __pycache__/

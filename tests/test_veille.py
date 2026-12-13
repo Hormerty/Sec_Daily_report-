@@ -510,12 +510,9 @@ def test_check_feeds_transmet_le_plafond_de_la_source(monkeypatch):
     """`--check-feeds` doit lire Elastic avec son plafond, sinon il la declare morte."""
     appels = []
 
-    class Reponse:
-        content = b"<rss version='2.0'><channel><title>t</title></channel></rss>"
-
     def faux_fetch(session, url, reader_only=False, plafond=None):
         appels.append((url, plafond))
-        return Reponse()
+        return veille.CorpsLu("", b"<rss version='2.0'><channel><title>t</title></channel></rss>")
 
     monkeypatch.setattr(veille, "fetch_feed", faux_fetch)
     monkeypatch.setattr(veille, "RSS_SOURCES", [
@@ -1036,7 +1033,7 @@ def test_poster_alertes_parle_a_chaque_canal(monkeypatch):
         def raise_for_status(self):
             return None
 
-    def faux_post(url, json=None, timeout=None):
+    def faux_post(url, json=None, timeout=None, allow_redirects=None):
         envois.append((url, json))
         return Reponse()
 
@@ -1069,6 +1066,153 @@ def test_poster_alertes_sans_webhook_ne_fait_rien(monkeypatch):
 
     assert veille.poster_alertes("bonjour") == 0
 
+
+def _reponse_webhook(code: int, entetes: dict | None = None):
+    """Reponse minimale pour les tests de webhook, avec un `raise_for_status` realiste."""
+    class Reponse:
+        status_code = code
+        headers = entetes or {}
+        text = ""
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    return Reponse()
+
+
+def _poster_un_webhook(monkeypatch, codes, attentes=None, entetes=None):
+    """Branche `requests.post` sur une suite de codes, et rend la liste des appels."""
+    appels = []
+    restants = list(codes)
+
+    def faux_post(url, json=None, timeout=None, allow_redirects=None):
+        appels.append(allow_redirects)
+        return _reponse_webhook(restants.pop(0), entetes)
+
+    monkeypatch.setattr(veille.requests, "post", faux_post)
+    monkeypatch.setattr(veille.time, "sleep", (attentes if attentes is not None else []).append)
+    monkeypatch.setenv("WEBHOOKS", json.dumps([{"type": "slack", "url": "https://hooks.slack.com/x"}]))
+    return appels
+
+
+def test_poster_alertes_reessaie_un_429_et_respecte_retry_after(monkeypatch):
+    """Un 429 est la limite de debit du canal, pas un refus : l'alerte ne doit pas se perdre."""
+    attentes = []
+    _poster_un_webhook(monkeypatch, [429, 200], attentes, {"Retry-After": "5"})
+
+    assert veille.poster_alertes("bonjour") == 1
+    assert attentes == [5.0]
+
+
+def test_poster_alertes_borne_un_retry_after_enorme(monkeypatch):
+    """Slack peut annoncer une heure : le run d'alerte ne doit pas dormir une heure."""
+    attentes = []
+    _poster_un_webhook(monkeypatch, [429, 429, 429], attentes, {"Retry-After": "3600"})
+
+    assert veille.poster_alertes("bonjour") == 0
+    assert attentes == [10.0, 10.0]
+
+
+def test_poster_alertes_ne_suit_pas_une_redirection(monkeypatch):
+    """Un webhook revoque repond 302 : le corps ne doit pas repartir vers l'hote designe."""
+    appels = _poster_un_webhook(monkeypatch, [302], entetes={"Location": "https://ailleurs.example/"})
+
+    assert veille.poster_alertes("bonjour") == 0
+    assert appels == [False]
+
+
+def test_poster_alertes_reessaie_une_panne_passagere_puis_abandonne(monkeypatch):
+    """Deux 5xx puis un 200 : trois essais, un succes. Trois 5xx : trois essais, zero succes."""
+    appels = _poster_un_webhook(monkeypatch, [500, 502, 200])
+
+    assert veille.poster_alertes("bonjour") == 1
+    assert len(appels) == 3
+
+    appels = _poster_un_webhook(monkeypatch, [503, 503, 503])
+    assert veille.poster_alertes("bonjour") == 0
+    assert len(appels) == 3
+
+
+def test_poster_alertes_ne_reessaie_pas_un_404(monkeypatch):
+    """Un webhook revoque ne se repare pas en trois secondes : un seul essai suffit."""
+    appels = _poster_un_webhook(monkeypatch, [404])
+
+    assert veille.poster_alertes("bonjour") == 0
+    assert len(appels) == 1
+
+
+def test_poster_alertes_reessaie_une_connexion_coupee(monkeypatch):
+    """Une coupure reseau est passagere : elle merite le meme reessai qu'un 5xx."""
+    appels = []
+
+    def faux_post(url, json=None, timeout=None, allow_redirects=None):
+        appels.append(1)
+        if len(appels) < 3:
+            raise requests.ConnectionError("Remote end closed connection")
+        return _reponse_webhook(200)
+
+    monkeypatch.setattr(veille.requests, "post", faux_post)
+    monkeypatch.setattr(veille.time, "sleep", lambda s: None)
+    monkeypatch.setenv("WEBHOOKS", json.dumps([{"type": "slack", "url": "https://hooks.slack.com/x"}]))
+
+    assert veille.poster_alertes("bonjour") == 1
+    assert len(appels) == 3
+
+
+def test_la_garde_anti_doublon_tient_quand_la_base_est_indisponible(monkeypatch, tmp_path):
+    """Une base injoignable faisait echouer la garde ouverte : deux rapports le meme jour."""
+    monkeypatch.chdir(tmp_path)
+    jour = datetime.now(veille.TZ).date().isoformat()
+    # Le nom est ecrit en clair : c'est le contrat avec la branche d'etat, pas un detail.
+    (tmp_path / "derniere_veille.json").write_text(
+        json.dumps({"date": jour}), encoding="utf-8")
+    monkeypatch.setattr(veille, "validate_config",
+                        lambda: ("utilisateur", "motdepasse", "destinataire"))
+    monkeypatch.setattr(veille, "open_db", lambda: None)
+    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
+    monkeypatch.setattr(veille, "load_seen_links", lambda: [])
+    monkeypatch.setattr(veille, "collect_cisa_kev",
+                        lambda *a, **k: pytest.fail("la collecte a ete lancee malgre la garde"))
+
+    assert veille._main_sous_verrou() == 0
+    assert veille.MARQUEUR_DERNIERE_VEILLE == "derniere_veille.json"
+
+
+def test_le_marqueur_d_un_autre_jour_ne_bloque_pas(monkeypatch, tmp_path):
+    """Un marqueur d'hier ne doit pas empecher le rapport du jour."""
+    monkeypatch.chdir(tmp_path)
+    hier = (datetime.now(veille.TZ).date() - timedelta(days=1)).isoformat()
+    (tmp_path / veille.MARQUEUR_DERNIERE_VEILLE).write_text(
+        json.dumps({"date": hier}), encoding="utf-8")
+
+    assert veille.marqueur_lu() == hier
+
+
+def test_la_journee_envoyee_est_ecrite_meme_sans_base(monkeypatch, tmp_path):
+    """La base peut manquer : le marqueur doit exister quand meme, sinon la garde retombe."""
+    monkeypatch.chdir(tmp_path)
+
+    veille._marquer_journee(None, "2026-12-13")
+
+    assert json.loads((tmp_path / veille.MARQUEUR_DERNIERE_VEILLE)
+                      .read_text(encoding="utf-8"))["date"] == "2026-12-13"
+
+
+def test_le_marqueur_ne_sert_que_si_la_base_manque(monkeypatch, tmp_path):
+    """La base est la reference : le marqueur ne doit pas devenir une seconde source de verite."""
+    monkeypatch.chdir(tmp_path)
+    conn = sqlite3.connect(tmp_path / "stats.db")
+    conn.execute("CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT)")
+    try:
+        veille._marquer_journee(conn, "2026-12-13")
+    finally:
+        conn.close()
+
+    assert not (tmp_path / "derniere_veille.json").exists()
+
+
 def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
     """Hackmageddon coupe la connexion quand on accepte gzip : le troisieme essai y remedie."""
     appels = []
@@ -1095,7 +1239,7 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
 
     reponse = veille.fetch_feed(Session(), "https://exemple.test/feed/")
 
-    assert reponse.content == b"<rss></rss>"
+    assert reponse.donnees == b"<rss></rss>"
     assert len(appels) == 3
     assert appels[-1].get("Accept-Encoding") == "identity"
 
@@ -1162,8 +1306,33 @@ def test_une_reponse_en_erreur_est_fermee():
 
     reponse = veille.fetch_feed(Session(), "https://exemple.test/feed/")
 
-    assert reponse.content == b""
+    assert reponse.donnees == b""
     assert fermees == [403, 200]
+
+
+def test_le_corps_lu_ne_touche_pas_aux_attributs_prives_de_requests():
+    """S-18 : le corps etait pose dans `_content`, attribut prive que requests peut renommer."""
+    class Reponse:
+        url = "https://exemple.test/feed/"
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=1):
+            return iter([b"<rss/>"])
+
+        def close(self):
+            return None
+
+    reponse = Reponse()
+    session = type("Session", (), {"get": lambda self, *a, **k: reponse})()
+    flux = veille.fetch_feed(session, "https://exemple.test/feed/")
+
+    assert flux.donnees == b"<rss/>"
+    assert flux.url == "https://exemple.test/feed/"
+    assert not hasattr(reponse, "_content")
+    assert not hasattr(reponse, "_content_consumed")
 
 
 def test_un_flux_au_dela_du_plafond_est_refuse_avant_lecture():
@@ -2028,13 +2197,10 @@ def test_collect_rss_passe_le_plafond_de_la_source(monkeypatch):
     """Le plafond declare par la source doit atteindre fetch_feed, repli compris."""
     appels = []
 
-    class Reponse:
-        content = (b"<?xml version='1.0'?><rss version='2.0'><channel>"
-                   b"<title>t</title></channel></rss>")
-
     def faux_fetch(session, url, reader_only=False, plafond=None):
         appels.append((url, plafond))
-        return Reponse()
+        return veille.CorpsLu(
+            url, b"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title></channel></rss>")
 
     monkeypatch.setattr(veille, "fetch_feed", faux_fetch)
     source = {"name": "Elastic Security Labs", "url": "https://exemple.test/feed/",
@@ -2240,6 +2406,26 @@ def test_la_cle_ransomware_ne_suit_pas_une_redirection(monkeypatch):
     assert appels[0]["headers"] == {"X-Api-Key": "cle-ransom-secrete"}
     assert appels[1]["url"] == "https://api.ransomware.live/v2/recentvictims"
     assert appels[1]["headers"] == {}
+
+
+def test_ipv4_only_refuse_deux_appels_simultanes():
+    """Le patch de `socket.getaddrinfo` est global : deux appels se restaureraient l'un l'autre."""
+    with veille.ipv4_only():
+        with pytest.raises(RuntimeError):
+            with veille.ipv4_only():
+                pass
+
+
+def test_ipv4_only_rend_le_dns_et_le_verrou_meme_si_le_corps_echoue():
+    avant = socket.getaddrinfo
+    with pytest.raises(ValueError):
+        with veille.ipv4_only():
+            raise ValueError("panne")
+    assert socket.getaddrinfo is avant
+
+    # Le verrou doit etre rendu : sans cela, un second collecteur echouerait pour toujours.
+    with veille.ipv4_only():
+        pass
 
 
 def test_le_403_nvd_garde_son_motif_apres_fermeture(monkeypatch, caplog):

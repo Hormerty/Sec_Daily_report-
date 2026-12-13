@@ -374,6 +374,8 @@ with mock.patch.multiple(
     validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
+    marqueur_lu=lambda: None,
+    _marquer_journee=lambda *a, **k: None,
     collect_cisa_kev=lambda session, seen: ([kev_article], None),
     collect_github_advisories=lambda session, since: ([], None),
     collect_ransomware_victims=lambda *a, **k: ([], None),
@@ -410,6 +412,8 @@ with mock.patch.multiple(
     validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
+    marqueur_lu=lambda: None,
+    _marquer_journee=lambda *a, **k: None,
     meta_get=lambda *a, **k: "",
     collect_cisa_kev=lambda session, seen: ([], None),
     collect_github_advisories=lambda session, since: ([], None),
@@ -443,6 +447,8 @@ with mock.patch.multiple(
     validate_config=lambda smtp_requis=True: ("bot@example.com", "secret", "dest@example.com"),
     create_session=object,
     open_db=lambda: None,
+    marqueur_lu=lambda: None,
+    _marquer_journee=lambda *a, **k: None,
     collect_cisa_kev=lambda session, seen: ([], "CISA KEV : boom"),
     collect_github_advisories=lambda session, since: ([], "GitHub Advisory : boom"),
     collect_ransomware_victims=lambda *a, **k: ([], "Ransomware.live (victims) : boom"),
@@ -928,7 +934,8 @@ class _RepDecouv:
     def __init__(self, url, text="", content=b"", ok=True):
         self.url = url
         self.text = text
-        self.content = content
+        # Comme `requests` : le corps est en octets, `text` n'en est que le decodage.
+        self.content = content if content else text.encode("utf-8")
         self.ok = ok
 
     def raise_for_status(self):
@@ -1394,6 +1401,8 @@ with tempfile.TemporaryDirectory() as dossier:
             collect_source=lambda source, since, seen: ([], None),
             enrich=lambda session, groups, cache, *a, **k: {},
             open_db=lambda: None,
+            marqueur_lu=lambda: None,
+            _marquer_journee=lambda *a, **k: None,
             load_cvss_cache=lambda conn: {},
             send_email=capture_alerte,
         ):

@@ -118,6 +118,10 @@ MAX_PER_SOURCE = 30
 # quotidien est donc planifié plusieurs fois dans la matinée, et cette clé retient la date du
 # dernier rapport réellement envoyé, pour ne jamais envoyer deux fois le même jour.
 META_DERNIERE_VEILLE = "derniere_veille"
+#: Marqueur de secours de la meme information, ecrit a cote de la base : une base verrouillee,
+#: pleine ou corrompue faisait echouer la garde anti-doublon *ouverte*, et deux creneaux le
+#: meme jour envoyaient deux fois le rapport.
+MARQUEUR_DERNIERE_VEILLE = "derniere_veille.json"
 FORCE_VEILLE = _env_bool("FORCE_VEILLE", False)
 MAX_KEV = 25
 TIMEOUT = 15
@@ -2223,6 +2227,36 @@ def meta_set(conn: sqlite3.Connection | None, cle: str, valeur: str) -> None:
         log.warning("Could not store %s: %s", cle, exc)
 
 
+def marqueur_lu() -> str | None:
+    """Jour du dernier rapport, lu dans le marqueur fichier.
+
+    La garde anti-doublon vivait dans `stats.db` seule : une base verrouillee, en lecture seule,
+    pleine ou corrompue la faisait echouer ouverte, et deux creneaux le meme jour envoyaient
+    deux courriels identiques. Le marqueur est ecrit atomiquement a cote de la base.
+    """
+    try:
+        data = json.loads(Path(MARQUEUR_DERNIERE_VEILLE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    jour = data.get("date")
+    return str(jour) if jour else None
+
+
+def _marquer_journee(conn: sqlite3.Connection | None, jour: str) -> None:
+    """Retient le jour envoye : la base, et le marqueur fichier quand elle manque.
+
+    La base est la reference. Le marqueur n'entre en jeu que si `open_db()` a rendu `None` :
+    c'est le seul cas ou la garde anti-doublon n'avait rien pour retenir le jour, et elle
+    echouait alors ouverte.
+    """
+    meta_set(conn, META_DERNIERE_VEILLE, jour)
+    if conn is None and not _write_json_atomic(MARQUEUR_DERNIERE_VEILLE, {"date": jour}):
+        log.warning("Marqueur %s non ecrit : la garde anti-doublon ne tient que par la base",
+                    MARQUEUR_DERNIERE_VEILLE)
+
+
 def record_source_results(conn: sqlite3.Connection | None,
                           resultats: dict[str, tuple[bool, str | None, int]]) -> None:
     """Met à jour l'état de chaque source : une ligne par source, écrasée à chaque run.
@@ -2829,23 +2863,33 @@ def _valeur_cvss(brut) -> float | None:
         return None
 
 
-def _reponse_bornee(reponse, plafond: int | None = None):
-    """Lit le corps sous le plafond, puis ferme la connexion.
+def _corps_borne(reponse, plafond: int | None = None) -> bytes:
+    """Corps lu sous le plafond, connexion fermée, rendu en octets.
 
-    Le corps borné est posé dans `_content` : les appelants continuent de lire `content` ou
-    `json()`, mais une réponse hostile ne peut plus être entièrement chargée avant le parsing.
-    Sans cela, `fetch_feed` téléchargeait tout avant `feedparser` : M-5 ne couvrait que les
-    exports JSON. `plafond` permet a une source legitime de dire son propre plafond (Elastic
-    publie un flux de 9 Mo) sans relever celui des autres.
+    Avant, la fonction posait le corps dans `reponse._content` et `_content_consumed` pour
+    faire croire à `requests` que la réponse était déjà lue : deux attributs privés, qu'une
+    version future de `requests` peut renommer ou réinterpréter — le flux serait alors déclaré
+    illisible sans que la copie vendorisée du moteur change. Les appelants lisent les octets.
+    `plafond` permet a une source legitime de dire son propre plafond (Elastic publie un flux
+    de 9 Mo) sans relever celui des autres.
     """
-    reponse._content = _lire_borne_ferme(reponse, plafond)
-    reponse._content_consumed = True
-    return reponse
+    return _lire_borne_ferme(reponse, plafond)
 
 
 def _json_borne(reponse):
     """Corps JSON lu sous le plafond, puis fermé."""
-    return json.loads(_reponse_bornee(reponse)._content)
+    return json.loads(_corps_borne(reponse))
+
+
+@dataclass(frozen=True)
+class CorpsLu:
+    """Corps d'une reponse lu sous plafond, et l'URL finale suivie par `requests`.
+
+    Le corps voyage en octets, hors de `response._content` : aucun appelant ne depend plus
+    d'un attribut prive de `requests`, et `_redirect_target` garde l'URL effective a lire.
+    """
+    url: str
+    donnees: bytes
 
 
 def fetch_feed(session: requests.Session, url: str, reader_only: bool = False,
@@ -2866,12 +2910,14 @@ def fetch_feed(session: requests.Session, url: str, reader_only: bool = False,
         response = session.get(url, timeout=TIMEOUT, stream=True,
                                headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
         _verifier(response)
-        return _reponse_bornee(response, plafond)
+        return CorpsLu(str(getattr(response, "url", "") or ""),
+                       _corps_borne(response, plafond))
 
     def _essai(entetes):
         reponse = session.get(url, timeout=TIMEOUT, stream=True, headers=entetes)
         _verifier(reponse)
-        return _reponse_bornee(reponse, plafond)
+        return CorpsLu(str(getattr(reponse, "url", "") or ""),
+                       _corps_borne(reponse, plafond))
 
     try:
         return _essai({"Accept": _FEED_ACCEPT})
@@ -2913,23 +2959,28 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
 
     # La page d'accueil : deux agents, car plusieurs sites refusent celui qui se dit navigateur.
     page = None
+    page_url = ""
+    page_encodage = "utf-8"
     for entetes in ({"Accept": "text/html,*/*;q=0.8"},
                     {"Accept": "text/html,*/*;q=0.8", "User-Agent": FEED_READER_UA}):
         try:
             reponse_page = session.get(base + "/", timeout=15, headers=entetes,
                                        stream=True)
             if reponse_page.ok:
-                page = _reponse_bornee(reponse_page)
+                page_url = str(getattr(reponse_page, "url", "") or base + "/")
+                # `requests` decode `.text` avec l'encodage annonce : on garde le meme choix.
+                page_encodage = getattr(reponse_page, "encoding", None) or "utf-8"
+                page = _corps_borne(reponse_page)
                 break
             reponse_page.close()
         except (requests.RequestException, ValueError, OSError):
             continue
     if page is not None:
         try:
-            texte = page.text
+            texte = page.decode(page_encodage, "replace")
             # follow_redirects déjà appliqué par requests : une page d'accueil déplacée chez un
             # autre domaine nous donne directement la bonne base de résolution.
-            base = f"{urlsplit(page.url).scheme}://{urlsplit(page.url).netloc}"
+            base = f"{urlsplit(page_url).scheme}://{urlsplit(page_url).netloc}"
             for m in re.finditer(
                     r'<link[^>]+type="application/(?:rss|atom)\+xml"[^>]+href="([^"]+)"',
                     texte, re.I):
@@ -2949,7 +3000,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
         deja_vus.add(candidat)
         try:
             reponse = fetch_feed(session, candidat)   # bénéficie du repli d'agent
-            flux = feedparser.parse(reponse.content)
+            flux = feedparser.parse(reponse.donnees)
         except (requests.RequestException, ValueError, AttributeError, OSError):
             continue
         if len(flux.entries) >= 3:
@@ -3041,7 +3092,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
         log.warning("%s: flux déplacé vers %s", source["name"], deplace)
 
     try:
-        feed = feedparser.parse(response.content)
+        feed = feedparser.parse(response.donnees)
     except Exception as exc:  # noqa: BLE001 - un flux exotique ne doit pas tuer la source
         log.warning("%s: unreadable feed (%s)", source["name"], exc)
         return [], f"{source['name']}: unreadable feed ({type(exc).__name__})"
@@ -3054,7 +3105,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
         # retente avec l'agent de lecteur dès qu'il n'y a rien, avant de conclure.
         try:
             seconde = fetch_feed(session, source["url"], reader_only=True, plafond=plafond)
-            feed_lecteur = feedparser.parse(seconde.content)
+            feed_lecteur = feedparser.parse(seconde.donnees)
         except Exception:  # noqa: BLE001 - un repli qui échoue ne doit pas tuer la source
             feed_lecteur = None
         if feed_lecteur is not None and feed_lecteur.entries:
@@ -3205,7 +3256,7 @@ def check_feeds(session: requests.Session | None = None) -> int:
             # Le plafond de la source, sinon « Tester les sources » declare Elastic morte
             # alors que le run quotidien la lit (son flux pese 8,9 Mo).
             response = fetch_feed(session, source["url"], plafond=source.get("taille_max"))
-            feed = feedparser.parse(response.content)
+            feed = feedparser.parse(response.donnees)
             if not feed.entries:
                 problems.append(source["name"])
                 print(f"KO   {source['name']:<32} 0 entry")
@@ -3288,6 +3339,12 @@ def _write_kev_cache(vulns: list[dict]) -> None:
     )
 
 
+#: Le patch de `getaddrinfo` est global au processus : deux appels simultanes se marcheraient
+#: dessus, et le premier restaurerait la fonction pendant que le second la remplace encore. Le
+#: pool de fils ne doit jamais entrer ici sans ce verrou.
+_LOCK_DNS = threading.Lock()
+
+
 @contextlib.contextmanager
 def ipv4_only():
     """Force IPv4 le temps d'un appel.
@@ -3296,6 +3353,8 @@ def ipv4_only():
     renvoie 404 sur /v2/... : depuis un reseau qui privilegie IPv6 (Windows, la plupart des
     operateurs), l'API parait hors service alors qu'elle repond parfaitement en IPv4.
     """
+    if not _LOCK_DNS.acquire(blocking=False):
+        raise RuntimeError("ipv4_only() ne peut pas etre imbrique ni concurrent")
     original = socket.getaddrinfo
 
     def _filtre(*args, **kwargs):
@@ -3306,6 +3365,7 @@ def ipv4_only():
         yield
     finally:
         socket.getaddrinfo = original
+        _LOCK_DNS.release()
 
 
 def collect_ransomware_victims(session: requests.Session, since: datetime):
@@ -3606,7 +3666,7 @@ def collect_gcp(session: requests.Session, since: datetime):
         reponse = session.get(GCP_FEED, timeout=TIMEOUT, stream=True,
                               headers={"User-Agent": USER_AGENT})
         _verifier(reponse)
-        flux = feedparser.parse(_reponse_bornee(reponse).content)
+        flux = feedparser.parse(_corps_borne(reponse))
     except (requests.RequestException, ValueError, AttributeError) as exc:
         log.warning("%s: %s", SOURCE_GCP, exc)
         return [], f"{SOURCE_GCP}: {_raison_courte(exc)}"
@@ -5923,7 +5983,12 @@ def _main_sous_verrou() -> int:
 
     # Garde de redondance : si le rapport du jour est déjà parti (créneaux précédents), on s'arrête
     # ici, avant toute collecte. FORCE_VEILLE=1 permet de passer outre (test ou envoi manuel voulu).
-    if not FORCE_VEILLE and meta_get(conn, META_DERNIERE_VEILLE) == today:
+    # Le marqueur fichier prend le relais quand la base est indisponible : sans lui, la garde
+    # échouait ouverte et deux créneaux le même jour envoyaient deux fois.
+    derniere = meta_get(conn, META_DERNIERE_VEILLE)
+    if derniere is None and conn is None:
+        derniere = marqueur_lu()
+    if not FORCE_VEILLE and derniere == today:
         log.info("Daily report already sent on %s: nothing to do.", today)
         if conn is not None:
             conn.close()  # sortie anticipée : la connexion ne passe pas par le finally
@@ -6139,7 +6204,7 @@ def _main_sous_verrou() -> int:
             # Le serveur a peut-etre accepte le message : renvoyer demain risquerait
             # un doublon. On marque la journee comme faite, et on le dit.
             log.error("E-mail : %s ; le rapport ne sera pas renvoye automatiquement", exc)
-        meta_set(conn, META_DERNIERE_VEILLE, today)
+        _marquer_journee(conn, today)   # la base, et le marqueur qui la double
 
         # On ne mémorise qu'APRÈS un envoi réussi : si l'envoi échoue, rien n'est perdu.
         all_links = {a.link for items in groups.values() for a in items}
@@ -6286,6 +6351,50 @@ def _sans_mentions_slack(texte: str) -> str:
         lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"), texte)
 
 
+#: Codes qui meritent une seconde tentative : limite de debit et pannes passageres.
+_CODES_REESSAYABLES = frozenset({429, 500, 502, 503, 504})
+#: Trois essais, et une attente bornee : un run d'alerte ne doit pas depenser son budget ici.
+_ESSAIS_WEBHOOK = 3
+_ATTENTE_WEBHOOK_MAX = 10.0
+
+
+def _attente_webhook(reponse, tentative: int) -> float:
+    """Delai avant l'essai suivant : `Retry-After` s'il est court, sinon backoff 2, 4 s."""
+    entetes = getattr(reponse, "headers", None) or {}
+    valeur = str(entetes.get("Retry-After") or "").strip()
+    if valeur:
+        try:
+            return min(_ATTENTE_WEBHOOK_MAX, max(0.0, float(valeur)))
+        except ValueError:
+            pass                      # une date HTTP n'est pas un nombre de secondes
+    return float(2 ** tentative)
+
+
+def _poster_webhook(url: str, charge: dict) -> tuple[int, str]:
+    """POST avec reessais bornes ; (code HTTP, raison). Code 0 : aucun essai n'a abouti.
+
+    Un 429 ou un 5xx est rejoue — c'est la limite de debit de Slack ou Telegram, ou une panne
+    passagere — un 404, un 401 ou une redirection ne l'est pas. La redirection n'est jamais
+    suivie : `requests` rejouerait le corps vers l'hote que le repondeur designe, et l'URL d'un
+    webhook est le secret.
+    """
+    derniere = ""
+    for tentative in range(1, _ESSAIS_WEBHOOK + 1):
+        reponse = None
+        try:
+            reponse = requests.post(url, json=charge, timeout=15, allow_redirects=False)
+        except requests.RequestException as exc:
+            derniere = _raison_courte(exc)
+        else:
+            code = int(reponse.status_code)
+            if code not in _CODES_REESSAYABLES:
+                return code, ""
+            derniere = f"HTTP {code}"
+        if tentative < _ESSAIS_WEBHOOK:
+            time.sleep(_attente_webhook(reponse, tentative))
+    return 0, derniere
+
+
 def poster_alertes(texte: str) -> int:
     """Publie l'alerte sur les canaux de discussion configurés ; renvoie le nombre de succès.
 
@@ -6302,33 +6411,26 @@ def poster_alertes(texte: str) -> int:
         if not _cible_utilisable(cible):
             log.warning("Canal %s incomplet ou inutilisable : ignore", genre or "?")
             continue
-        try:
-            if genre == "slack":
-                reponse = requests.post(cible["url"],
-                                       json={"text": _sans_mentions_slack(texte)},
-                                       timeout=15)
-            elif genre == "discord":
-                reponse = requests.post(
-                    cible["url"],
-                    json={"content": texte[:1900], "allowed_mentions": {"parse": []}},
-                    timeout=15)
-            else:                   # telegram : token et chat garantis par _cible_utilisable
-                reponse = requests.post(
-                    f"https://api.telegram.org/bot{cible['token']}/sendMessage",
-                    json={"chat_id": str(cible["chat"]), "text": texte[:4000]},
-                    timeout=15)
+        if genre == "slack":
+            url = str(cible["url"])
+            charge = {"text": _sans_mentions_slack(texte)}
+        elif genre == "discord":
+            url = str(cible["url"])
+            charge = {"content": texte[:1900], "allowed_mentions": {"parse": []}}
+        else:                   # telegram : token et chat garantis par _cible_utilisable
+            url = f"https://api.telegram.org/bot{cible['token']}/sendMessage"
+            charge = {"chat_id": str(cible["chat"]), "text": texte[:4000]}
+        code, raison = _poster_webhook(url, charge)
+        if 200 <= code < 300:
+            publies += 1
+            log.info("Alerte publiee sur %s", genre)
+        elif code:
             # Un 404, un 500 ou un webhook revoque produisait la meme ligne qu'un succes :
             # « Alerte publiee » alors que rien n'etait parti. Pour un canal d'alerte, c'est
             # le pire des messages.
-            try:
-                _verifier(reponse)
-            except requests.HTTPError:
-                log.warning("Alerte %s refusee : HTTP %s", genre, reponse.status_code)
-                continue
-            publies += 1
-            log.info("Alerte publiee sur %s", genre)
-        except requests.RequestException as exc:
-            log.warning("Alerte %s : %s", genre, _raison_courte(exc))
+            log.warning("Alerte %s refusee : HTTP %s", genre, code)
+        else:
+            log.warning("Alerte %s : %s", genre, raison or "aucun essai n'a abouti")
     return publies
 
 

@@ -85,6 +85,21 @@ def _env_str(name: str, default: str, *legacy: str) -> str:
     return default
 
 
+#: Secrets remis par le lanceur apres le chargement du module, et effaces de l'environnement.
+#: Le tube les pose dans `os.environ` pour que les constantes lues a l'import les voient ; le
+#: lanceur les recopie ici puis les retire, afin qu'un vidage de `/proc/<pid>/environ` pendant
+#: les minutes du run ne montre plus le mot de passe SMTP ni l'URL d'un webhook (S-05).
+SECRETS_RECUS: dict[str, str] = {}
+
+
+def _secret(cle: str) -> str:
+    """Valeur secrete : ce que le lanceur a remis, sinon l'environnement (execution en CI).
+
+    Sans `strip` : un mot de passe est rendu tel quel, espaces compris.
+    """
+    return SECRETS_RECUS.get(cle) or os.environ.get(cle) or ""
+
+
 # --- Configuration -----------------------------------------------------------
 SEEN_FILE = "seen.json"          # liens déjà envoyés (commité dans le dépôt par le workflow)
 SEEN_MAX = 3000
@@ -3996,7 +4011,7 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
     signaux retenus, pour ne pas noyer le rapport : canaries (exploitation observee) ou
     rancon connu. Les CVE deja dans CISA KEV sont ecartees, comme pour EUVD.
     """
-    jeton = os.environ.get("VULNCHECK_API_KEY", "").strip()
+    jeton = _secret("VULNCHECK_API_KEY").strip()
     if not jeton:
         return [], None
     try:
@@ -5500,15 +5515,17 @@ def validate_config(smtp_requis: bool = True) -> tuple[str, str, str] | None:
     """
     if not smtp_requis:
         return None
-    missing = [k for k in ("EMAIL_USER", "EMAIL_PASSWORD", "RECIPIENT_EMAIL") if not os.environ.get(k)]
+    # `_secret` : les valeurs peuvent avoir ete retirees de l'environnement par le lanceur.
+    missing = [cle for cle in ("EMAIL_USER", "EMAIL_PASSWORD", "RECIPIENT_EMAIL")
+               if not _secret(cle)]
     if missing:
         raise SystemExit(f"Missing environment variable(s): {', '.join(missing)}")
-    sender = os.environ["EMAIL_USER"].strip()
-    recipient = os.environ["RECIPIENT_EMAIL"].strip()
+    sender = _secret("EMAIL_USER").strip()
+    recipient = _secret("RECIPIENT_EMAIL").strip()
     for value in (sender, recipient):
         if "\r" in value or "\n" in value:
             raise SystemExit("Invalid e-mail address: line breaks are forbidden")
-    return sender, os.environ["EMAIL_PASSWORD"], recipient
+    return sender, _secret("EMAIL_PASSWORD"), recipient
 
 
 def _mime_part(body: str, subtype: str) -> MIMEText:
@@ -6249,8 +6266,8 @@ ALERT_MODE = "--alerte" in sys.argv[1:] or _env_bool("MODE_ALERTE", False)
 
 
 def _cibles_webhooks() -> list[dict]:
-    """Canaux de discussion configurés, relus à chaque appel (l'application les passe en env)."""
-    brut = os.environ.get("WEBHOOKS", "").strip()
+    """Canaux de discussion configurés, relus à chaque appel (le lanceur les remet hors env)."""
+    brut = _secret("WEBHOOKS").strip()
     if not brut:
         return []
     try:

@@ -1160,6 +1160,58 @@ def test_poster_alertes_reessaie_une_connexion_coupee(monkeypatch):
     assert len(appels) == 3
 
 
+def test_validate_config_lit_les_secrets_remis_par_le_lanceur(monkeypatch):
+    """S-05 : apres l'import, le lanceur efface les secrets de l'environnement du processus."""
+    for cle in ("EMAIL_USER", "EMAIL_PASSWORD", "RECIPIENT_EMAIL"):
+        monkeypatch.delenv(cle, raising=False)
+    monkeypatch.setattr(veille, "SECRETS_RECUS", {
+        "EMAIL_USER": "bot@example.com",
+        "EMAIL_PASSWORD": "mot de passe avec espaces ",
+        "RECIPIENT_EMAIL": "dest@example.com",
+    })
+
+    # Le mot de passe traverse tel quel : le rogner changerait un secret valide.
+    assert veille.validate_config() == (
+        "bot@example.com", "mot de passe avec espaces ", "dest@example.com")
+
+
+def test_validate_config_exige_encore_les_trois_valeurs(monkeypatch):
+    for cle in ("EMAIL_USER", "EMAIL_PASSWORD", "RECIPIENT_EMAIL"):
+        monkeypatch.delenv(cle, raising=False)
+    monkeypatch.setattr(veille, "SECRETS_RECUS", {"EMAIL_USER": "bot@example.com"})
+
+    with pytest.raises(SystemExit) as exc:
+        veille.validate_config()
+
+    assert "EMAIL_PASSWORD" in str(exc.value)
+    assert "RECIPIENT_EMAIL" in str(exc.value)
+
+
+def test_les_webhooks_viennent_du_lanceur_quand_l_environnement_est_vide(monkeypatch):
+    monkeypatch.delenv("WEBHOOKS", raising=False)
+    monkeypatch.setattr(veille, "SECRETS_RECUS", {
+        "WEBHOOKS": json.dumps([{"type": "slack", "url": "https://hooks.slack.com/x"}])})
+
+    assert veille._cibles_webhooks() == [
+        {"type": "slack", "url": "https://hooks.slack.com/x"}]
+
+
+def test_vulncheck_lit_le_jeton_du_lanceur(monkeypatch):
+    """Sans jeton, le collecteur ne fait aucun appel : le jeton hors environnement doit compter."""
+    monkeypatch.delenv("VULNCHECK_API_KEY", raising=False)
+    monkeypatch.setattr(veille, "SECRETS_RECUS", {"VULNCHECK_API_KEY": "jeton"})
+    appels = []
+
+    class Session:
+        def get(self, url, **options):
+            appels.append(dict(options.get("headers") or {}))
+            raise requests.RequestException("arret du test")
+
+    veille.collect_vulncheck_kev(Session(), datetime.now(timezone.utc))
+
+    assert appels and appels[0].get("Authorization") == "Bearer jeton"
+
+
 def test_la_garde_anti_doublon_tient_quand_la_base_est_indisponible(monkeypatch, tmp_path):
     """Une base injoignable faisait echouer la garde ouverte : deux rapports le meme jour."""
     monkeypatch.chdir(tmp_path)

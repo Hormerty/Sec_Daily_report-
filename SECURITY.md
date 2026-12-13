@@ -64,3 +64,22 @@ Someone who reports a flaw privately, avoids accessing data that is not theirs, 
 ---
 
 *This project is licensed under the MIT licence; it comes with no warranty, including fitness for any particular purpose.*
+
+## How an outside report is handled
+
+A bug report, an audit or a suggested patch is triaged the same way every time, whoever writes
+it. The habit is written down here so that no session has to ask for it:
+
+1. **Read it whole and list its claims.** Every number, every `file:line` is a claim to check.
+2. **Reproduce each claim on the current tree**, with a probe or a test — never by re-reading the
+   report. A claim that does not reproduce is refused, and the failing probe is quoted.
+3. **Sort every point into three lists, each with its reason:** *accepted* (true, fixed, with a
+   test that fails without the fix), *accepted otherwise* (the fact holds, the proposed fix is
+   not taken as written — say what is done instead), *refused* (false, already fixed, or already
+   documented — say where).
+4. **Keep the probe.** The reproduction script or test stays in `tests/`; a fix whose test passes
+   without it does not count.
+5. **Record the decision** in the handover, in the same words as the answer, so the next session
+   does not triage it again.
+
+The same rule exists on the application side, in `docs/RELEASE.md`.

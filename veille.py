@@ -120,6 +120,10 @@ META_DERNIERE_VEILLE = "derniere_veille"
 FORCE_VEILLE = _env_bool("FORCE_VEILLE", False)
 MAX_KEV = 25
 TIMEOUT = 15
+#: Duree totale d'une reponse, en secondes : `TIMEOUT` ne borne que chaque lecture de socket,
+#: donc un serveur qui distille son corps un octet a la fois ne le depasse jamais. Sans cette
+#: echeance, un flux lent immobilise un fil du pool et le run ne se termine pas.
+DELAI_TOTAL_REPONSE = _env_int("DELAI_TOTAL_REPONSE", 90, 5)
 #: Plafond d'une réponse HTTP : un flux hostile, ou un export qui grossit, ne doit pas faire
 #: monter le processus à plusieurs Go sans que la source fautive soit nommée.
 TAILLE_MAX_REPONSE = _env_int("TAILLE_MAX_REPONSE", 8_000_000, 100_000)
@@ -2103,21 +2107,37 @@ def load_seen_links() -> list[str]:
 
 
 def _write_json_atomic(path: str | Path, data) -> bool:
-    """Écrit un JSON via un fichier temporaire puis os.replace (atomique)."""
-    tmp = Path(f"{path}.tmp")
+    """Écrit un JSON via un fichier temporaire puis os.replace (atomique).
+
+    Le temporaire est unique (`mkstemp`) : deux ecrivains sur le meme fichier ne peuvent plus
+    entrelacer leurs octets dans un `path.tmp` commun, ce qui laissait un `seen.json` ou un
+    `alertes_envoyees.json` illisible. Le renommage est rendu durable sur POSIX.
+    """
+    cible = Path(path)
+    provisoire = ""
     try:
-        with tmp.open("w", encoding="utf-8") as f:
+        fd, provisoire = tempfile.mkstemp(prefix=cible.name + ".", suffix=".tmp", dir=cible.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        os.replace(provisoire, cible)
+        if os.name == "posix":
+            try:
+                d = os.open(cible.parent, os.O_RDONLY)
+            except OSError:
+                d = None
+            if d is not None:
+                try:
+                    os.fsync(d)
+                finally:
+                    os.close(d)
         return True
     except OSError as exc:
-        log.warning("Cannot write %s: %s", path, exc)
-        try:
-            tmp.unlink()
-        except OSError:
-            pass  # fichier temporaire deja absent ou verrouille : c est un dechet
+        log.warning("Cannot write %s: %s", cible, exc)
+        if provisoire:
+            with contextlib.suppress(OSError):
+                os.unlink(provisoire)
         return False
 
 
@@ -2711,14 +2731,17 @@ def _raison_courte(exc: Exception) -> str:
     return nom
 
 
-def lire_borne(reponse, plafond: int | None = None) -> bytes:
-    """Corps d'une réponse, borné ; refuse au-delà du plafond.
+def lire_borne(reponse, plafond: int | None = None, delai: float | None = None) -> bytes:
+    """Corps d'une reponse, borne en taille et en duree ; refuse au-dela du plafond.
 
-    `r.content` charge tout en mémoire : un flux hostile, ou un export qui grossit, faisait
-    monter le processus à plusieurs Go sans nommer la source fautive. La lecture se fait par
-    morceaux et s'arrête au plafond ; un `Content-Length` déjà trop grand est refusé avant.
+    `r.content` charge tout en memoire : un flux hostile, ou un export qui grossit, faisait
+    monter le processus a plusieurs Go sans nommer la source fautive. La lecture se fait par
+    morceaux et s'arrete au plafond ; un `Content-Length` deja trop grand est refuse avant.
+    `delai` borne la duree totale : un serveur qui distille ne tient pas la requete ouverte.
     """
     plafond = TAILLE_MAX_REPONSE if plafond is None else plafond
+    budget = DELAI_TOTAL_REPONSE if delai is None else delai
+    echeance = time.monotonic() + budget
     entetes = getattr(reponse, "headers", None) or {}
     annonce = str(entetes.get("Content-Length") or "").strip()
     if annonce.isdigit() and int(annonce) > plafond:
@@ -2726,6 +2749,10 @@ def lire_borne(reponse, plafond: int | None = None) -> bytes:
     morceaux = []
     taille = 0
     for morceau in reponse.iter_content(chunk_size=64 * 1024):
+        if time.monotonic() > echeance:
+            # requests.Timeout est une RequestException : la couche de collecte la traduit
+            # deja en « delai depasse ».
+            raise requests.Timeout(f"corps trop lent (> {budget} s)")
         if not morceau:
             continue
         taille += len(morceau)
@@ -3217,8 +3244,11 @@ def check_country_links(session: requests.Session | None = None) -> int:
     for code, info in COUNTRIES.items():
         for label, url in info["links"]:
             try:
-                response = session.get(url, timeout=TIMEOUT, allow_redirects=True)
-                status = response.status_code
+                response = session.get(url, timeout=TIMEOUT, allow_redirects=True, stream=True)
+                try:
+                    status = response.status_code
+                finally:
+                    response.close()
             except requests.RequestException as exc:
                 problems.append(f"{code} {label}")
                 print(f"KO   {info['flag']} {label:<24} {exc}")
@@ -3665,7 +3695,9 @@ def collect_hibp(session: requests.Session, since: datetime):
         score = 6 + (1 if comptes >= 100_000 else 0) + (1 if comptes >= 1_000_000 else 0)
         if code:
             score += 3 if code in HOME_COUNTRIES else 1
-        donnees = ", ".join(f.get("DataClasses") or [])[:120]
+        brutes = f.get("DataClasses")
+        donnees = (", ".join(str(x) for x in brutes if isinstance(x, (str, int)))[:120]
+                   if isinstance(brutes, list) else "")
         articles.append(Article(
             source=SOURCE_HIBP,
             title=f"{nom} — {comptes:,} accounts exposed".replace(",", " ")[:300],
@@ -3796,7 +3828,7 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
             _verifier(response)
             data = _json_borne(response)
         except (requests.RequestException, ValueError, AttributeError) as exc:
-            erreurs.append(f"{editeur}: {exc}")
+            erreurs.append(f"{editeur}: {_raison_courte(exc)}")
             continue
         gardes = 0
         for item in data.get("vulnerabilities", []):
@@ -3930,13 +3962,16 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
             # Le plafond borne le telechargement ; la taille decompressee est une autre
             # porte, et `getinfo` la donne avant de lire.
             if paquet.getinfo(nom).file_size > TAILLE_MAX_CATALOGUE:
-                raise ValueError(
-                    f"catalogue decompresse trop volumineux ({paquet.getinfo(nom).file_size} octets)")
+                taille = paquet.getinfo(nom).file_size
+                log.warning("%s: catalogue decompresse trop volumineux (%d octets)",
+                            SOURCE_VULNCHECK, taille)
+                raise ValueError(f"catalogue decompresse trop volumineux ({taille} octets)")
             entrees = json.loads(paquet.read(nom))
         if not isinstance(entrees, list):
             raise ValueError("catalogue illisible")
     except (requests.RequestException, ValueError, OSError, zipfile.BadZipFile) as exc:
-        log.warning("%s: %s", SOURCE_VULNCHECK, exc)
+        log.warning("%s: %s", SOURCE_VULNCHECK, _raison_courte(exc))
+        log.debug("%s: %r", SOURCE_VULNCHECK, exc)
         return [], f"{SOURCE_VULNCHECK}: {_raison_courte(exc)}"
 
     connues = {str(v.get("cveID") or "").upper() for v in KEV_VULNS if isinstance(v, dict)}
@@ -4017,7 +4052,7 @@ def collect_cisa_kev(session: requests.Session, seen: set[str]):
         vulns = _read_kev_cache()
         if not vulns:
             log.warning("CISA KEV: %s", exc)
-            return [], f"CISA KEV: {exc}"
+            return [], f"CISA KEV: {_raison_courte(exc)}"
         log.warning("CISA KEV unavailable (%s): using local cache (%d entries)",
                     exc, len(vulns))
     else:
@@ -4120,7 +4155,7 @@ def collect_metasploit_cves(session: requests.Session):
         texte = _lire_borne_ferme(response).decode("utf-8", "replace")
     except requests.RequestException as exc:
         log.warning("%s: %s", SOURCE_METASPLOIT, exc)
-        return [], f"{SOURCE_METASPLOIT}: {exc}"
+        return [], f"{SOURCE_METASPLOIT}: {_raison_courte(exc)}"
 
     actuels = {m.group(0).upper() for m in RE_CVE.finditer(texte)}
     if not actuels:
@@ -4360,7 +4395,7 @@ def collect_github_advisories(session: requests.Session, since: datetime):
         data = _github_advisories(session, url, parametres, entetes)
     except (requests.RequestException, ValueError) as exc:
         log.warning("GitHub Advisory: %s", exc)
-        return [], f"GitHub Advisory: {exc}"
+        return [], f"GitHub Advisory: {_raison_courte(exc)}"
     # Les avis « paquet malveillant » n'ont pas de CVE : une vague d'avis CVE les sort des cent
     # plus récents, et la couverture retombait à « au mieux ». Une requête dédiée les ramène.
     # Un échec de cette seconde requête ne perd pas la première : la source reste lisible.
@@ -5394,7 +5429,14 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
 
 
 # --- Envoi -------------------------------------------------------------------
-def validate_config() -> tuple[str, str, str]:
+def validate_config(smtp_requis: bool = True) -> tuple[str, str, str] | None:
+    """Verifie la configuration d'envoi ; sans SMTP demande, rend None sans rien exiger.
+
+    Le mode alerte doit pouvoir livrer par webhook seul : exiger le mot de passe SMTP alors
+    que le courriel est decoche faisait echouer `main_alert` avant toute collecte.
+    """
+    if not smtp_requis:
+        return None
     missing = [k for k in ("EMAIL_USER", "EMAIL_PASSWORD", "RECIPIENT_EMAIL") if not os.environ.get(k)]
     if missing:
         raise SystemExit(f"Missing environment variable(s): {', '.join(missing)}")
@@ -6148,14 +6190,24 @@ def poster_alertes(texte: str) -> int:
 
 
 def load_alert_state() -> tuple[list[str], bool]:
-    """(clés déjà signalées dans l'ordre, fichier lisible ?). Un fichier absent ou illisible
-    déclenche l'amorçage : on mémorise l'existant sans envoyer de rafale d'e-mails."""
+    """(cles deja signalees dans l'ordre, fichier lisible ?).
+
+    Un fichier absent est un premier lancement : on amorce sans envoyer de rafale. Un fichier
+    present mais illisible (tronque, JSON invalide) n'est pas un premier lancement : le prendre
+    pour tel marquerait les alertes du moment comme envoyees sans qu'aucune ne parte. On le
+    declare lisible pour reemettre, et on le dit.
+    """
+    chemin = Path(ALERT_FILE)
+    if not chemin.exists():
+        return [], False
     try:
-        data = json.loads(Path(ALERT_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return [], False
+        data = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.error("Etat d'alerte illisible (%s) : rien ne sera marque sans envoi", exc)
+        return [], True
     if not isinstance(data, list):
-        return [], False
+        log.error("Etat d'alerte de forme inattendue : rien ne sera marque sans envoi")
+        return [], True
     return [str(x) for x in data], True
 
 
@@ -6268,7 +6320,10 @@ def render_alert(articles: list[Article], remaining: int) -> tuple[str, str, str
 
 
 def main_alert() -> int:
-    config = validate_config()
+    canaux = _cibles_webhooks()
+    utilisables = [cible for cible in canaux if _cible_utilisable(cible)]
+    besoin_smtp = ALERT_MAIL or not utilisables
+    config = validate_config(smtp_requis=besoin_smtp)
     previous, existed = load_alert_state()
     known = set(previous)
     since = datetime.now(timezone.utc) - timedelta(hours=ALERT_WINDOW_HOURS)
@@ -6370,12 +6425,11 @@ def main_alert() -> int:
     reste = len(majors) - len(to_send)
     # Un courriel, et/ou des canaux de discussion. Si l'utilisateur a décoché le courriel
     # sans configurer de webhook, on garde le courriel : une alerte perdue serait pire.
-    canaux = _cibles_webhooks()
-    utilisables = [cible for cible in canaux if _cible_utilisable(cible)]
     if not ALERT_MAIL and not utilisables:
         log.warning("Aucun canal actif : le courriel est utilise par defaut")
     courriel_envoye = False
-    if ALERT_MAIL or not utilisables:
+    if besoin_smtp:
+        assert config is not None
         subject, html_body, text_body = render_alert(to_send, reste)
         try:
             send_email(config, subject, html_body, text_body)

@@ -2345,7 +2345,7 @@ def test_discover_feed_survit_a_une_oserror_sur_un_candidat():
 # --- Revue du 10 decembre : livraison, corroboration et fusion multi-CVE -------------------
 def _alerte_isolee(monkeypatch, article):
     """Neutralise collecte et enrichissement : seul le chemin de livraison reste a tester."""
-    monkeypatch.setattr(veille, "validate_config", lambda: {})
+    monkeypatch.setattr(veille, "validate_config", lambda smtp_requis=True: {})
     monkeypatch.setattr(veille, "load_alert_state", lambda: (["deja-vu"], True))
     monkeypatch.setattr(veille, "create_session", lambda: object())
     monkeypatch.setattr(veille, "demarrer_budget", lambda: None)

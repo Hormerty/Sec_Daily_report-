@@ -6016,10 +6016,13 @@ def _main_sous_verrou() -> int:
 
     # Garde de redondance : si le rapport du jour est déjà parti (créneaux précédents), on s'arrête
     # ici, avant toute collecte. FORCE_VEILLE=1 permet de passer outre (test ou envoi manuel voulu).
-    # La base est la référence ; le marqueur fichier prend le relais quand elle n'a rien pour ce
-    # jour — base absente, en lecture seule, corrompue ou revenue après un envoi sans base.
-    derniere = meta_get(conn, META_DERNIERE_VEILLE) or marqueur_lu()
-    if not FORCE_VEILLE and derniere == today:
+    # Deux mémoires du même fait : la base et le marqueur. Le rapport est déjà parti si l'une des
+    # deux dit le jour — lire la seule base quand elle répond rouvrait la garde d'une base en
+    # lecture seule qui portait la date d'hier, et celle d'un marqueur écrit un jour sans base dès
+    # que la base revenait avec un historique.
+    deja_parti = (meta_get(conn, META_DERNIERE_VEILLE) == today
+                  or marqueur_lu() == today)
+    if not FORCE_VEILLE and deja_parti:
         log.info("Daily report already sent on %s: nothing to do.", today)
         if conn is not None:
             conn.close()  # sortie anticipée : la connexion ne passe pas par le finally

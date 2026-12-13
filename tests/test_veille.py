@@ -1267,18 +1267,23 @@ def test_le_marqueur_est_ecrit_meme_quand_la_base_repond(monkeypatch, tmp_path):
                       .read_text(encoding="utf-8"))["date"] == "2026-12-13"
 
 
-def test_la_garde_lit_le_marqueur_quand_la_base_n_a_pas_le_jour(monkeypatch, tmp_path):
-    """Base revenue le meme jour apres un envoi sans base : le marqueur doit encore tenir.
+def test_la_garde_lit_le_marqueur_quand_la_base_porte_une_autre_date(monkeypatch, tmp_path):
+    """Base revenue avec son historique (date d'hier) apres un envoi sans base.
 
-    `meta_get` rend None (table vide) et la connexion existe : sans le marqueur, la garde
-    repart et le rapport part deux fois.
+    `meta_get` rend la date d'hier — une valeur vraie — et la connexion existe : un `or` sur la
+    seule base laissait repartir la collecte. Le marqueur du jour doit tenir.
     """
     monkeypatch.chdir(tmp_path)
-    jour = datetime.now(veille.TZ).date().isoformat()
-    (tmp_path / "derniere_veille.json").write_text(json.dumps({"date": jour}), encoding="utf-8")
+    aujourdhui = datetime.now(veille.TZ).date()
+    hier = (aujourdhui - timedelta(days=1)).isoformat()
+    (tmp_path / "derniere_veille.json").write_text(
+        json.dumps({"date": aujourdhui.isoformat()}), encoding="utf-8")
     conn = sqlite3.connect(tmp_path / "stats.db")
     conn.execute("CREATE TABLE meta (cle TEXT PRIMARY KEY, valeur TEXT)")
+    conn.execute("INSERT INTO meta (cle, valeur) VALUES (?, ?)",
+                 (veille.META_DERNIERE_VEILLE, hier))
     conn.commit()
+    assert veille.meta_get(conn, veille.META_DERNIERE_VEILLE) == hier
 
     monkeypatch.setattr(veille, "validate_config", lambda: ("u", "p", "destinataire"))
     monkeypatch.setattr(veille, "open_db", lambda: conn)

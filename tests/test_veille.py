@@ -282,11 +282,48 @@ def test_charger_perimetre_recompile_les_regexes(tmp_path, monkeypatch):
     fichier = tmp_path / "perimetre.json"
     fichier.write_text(json.dumps({"stack": {"GitLab": ["gitlab"]}}), encoding="utf-8")
     monkeypatch.setattr(veille, "CONFIG_FILE", str(fichier))
+    produits, regex = dict(veille.STACK_PRODUCTS), dict(veille.RE_STACK)
+    try:
+        veille.charger_perimetre()
 
-    veille.charger_perimetre()
+        assert "GitLab" in veille.RE_STACK
+        assert veille.detect_stack("gitlab runner security release") == ("GitLab",)
+    finally:
+        # La configuration s'applique en place : rendre le module tel qu'on l'a trouvé,
+        # sinon un test suivant hériterait de GitLab selon l'ordre d'exécution.
+        veille.STACK_PRODUCTS.clear()
+        veille.STACK_PRODUCTS.update(produits)
+        veille.RE_STACK.clear()
+        veille.RE_STACK.update(regex)
 
-    assert "GitLab" in veille.RE_STACK
-    assert veille.detect_stack("gitlab runner security release") == ("GitLab",)
+
+class _Arret(Exception):
+    """Sentinelle : le point d'entrée a appelé le chargement, on arrête là."""
+
+
+@pytest.mark.parametrize("nom", ["main", "main_alert", "check_feeds", "check_country_links"])
+def test_chaque_point_d_entree_charge_le_perimetre(monkeypatch, nom):
+    """S-17 : un run applique le périmètre. Sans ce câblage, retirer un appel ne rougit nulle part."""
+    import contextlib
+
+    appels = []
+
+    def charge():
+        appels.append(nom)
+        raise _Arret()
+
+    monkeypatch.setattr(veille, "charger_perimetre", charge)
+
+    @contextlib.contextmanager
+    def verrou():
+        yield True
+
+    monkeypatch.setattr(veille, "verrou_etat", verrou)
+
+    with pytest.raises(_Arret):
+        getattr(veille, nom)()
+
+    assert appels == [nom]
 
 # --- CERT nationaux : présence et traduction des titres -------------------------------------
 

@@ -3089,9 +3089,16 @@ def test_une_reponse_de_webhook_n_est_pas_lue(monkeypatch):
             raise AssertionError("le corps ne doit pas etre lu")
 
     reponse = Reponse()
-    monkeypatch.setattr(veille.requests, "post", lambda *a, **k: reponse)
+    options = []
+
+    def faux_post(url, json=None, timeout=None, allow_redirects=None, **kwargs):
+        options.append(kwargs)
+        return reponse
+
+    monkeypatch.setattr(veille.requests, "post", faux_post)
 
     assert veille._poster_webhook("https://exemple.invalid/hook", {}) == (200, "")
+    assert options[0].get("stream") is True, "le corps serait lu sans stream=True"
     assert reponse.ferme
 
 

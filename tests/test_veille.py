@@ -240,18 +240,53 @@ def test_configuration_refuse_une_liste_vide():
         veille.valider_configuration({"targets": []})
 
 
-def test_configuration_lue_au_demarrage(tmp_path):
-    """Le vrai chemin : un config.json dans le répertoire courant, module importé."""
+def test_configuration_lue_au_demarrage_du_run(tmp_path):
+    """Le vrai chemin : un config.json dans le répertoire courant, chargé au démarrage du run.
+
+    Depuis S-17 l'import ne lit plus rien ; c'est `charger_perimetre()` — appelé par `main()`,
+    `main_alert()` et les deux contrôles — qui applique le fichier.
+    """
     (tmp_path / "config.json").write_text(
         json.dumps({"stack": {"GitLab": ["gitlab"]}}), encoding="utf-8")
     racine = Path(__file__).resolve().parent.parent
-    code = ("import sys; sys.path.insert(0, %r); import veille; "
+    code = ("import sys; sys.path.insert(0, %r); import veille; veille.charger_perimetre(); "
             "print('GitLab' in veille.STACK_PRODUCTS, 'Box' in veille.STACK_PRODUCTS)"
             % str(racine))
     resultat = subprocess.run([sys.executable, "-c", code], cwd=tmp_path,
                               capture_output=True, text=True)
     assert resultat.returncode == 0, resultat.stderr
     assert resultat.stdout.split() == ["True", "True"]
+
+
+def test_l_import_ne_lit_pas_la_configuration(tmp_path):
+    """S-17 : un import avec un config.json invalide doit réussir ; le run, lui, échoue."""
+    (tmp_path / "config.json").write_text("{ pas du json", encoding="utf-8")
+    racine = Path(__file__).resolve().parent.parent
+    importe = ("import sys; sys.path.insert(0, %r); import veille; print('import ok')"
+               % str(racine))
+    resultat = subprocess.run([sys.executable, "-c", importe], cwd=tmp_path,
+                              capture_output=True, text=True)
+    assert resultat.returncode == 0, resultat.stderr
+    assert "import ok" in resultat.stdout
+
+    charge = ("import sys; sys.path.insert(0, %r); import veille; veille.charger_perimetre()"
+              % str(racine))
+    resultat = subprocess.run([sys.executable, "-c", charge], cwd=tmp_path,
+                              capture_output=True, text=True)
+    assert resultat.returncode != 0
+    assert "ConfigurationError" in resultat.stderr
+
+
+def test_charger_perimetre_recompile_les_regexes(tmp_path, monkeypatch):
+    """Une configuration ajoutée à la main doit atteindre `detect_stack`, pas rester en liste."""
+    fichier = tmp_path / "perimetre.json"
+    fichier.write_text(json.dumps({"stack": {"GitLab": ["gitlab"]}}), encoding="utf-8")
+    monkeypatch.setattr(veille, "CONFIG_FILE", str(fichier))
+
+    veille.charger_perimetre()
+
+    assert "GitLab" in veille.RE_STACK
+    assert veille.detect_stack("gitlab runner security release") == ("GitLab",)
 
 # --- CERT nationaux : présence et traduction des titres -------------------------------------
 

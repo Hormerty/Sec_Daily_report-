@@ -739,8 +739,9 @@ def appliquer_configuration(validee: dict) -> None:
     """Fusionne le périmètre validé dans les valeurs par défaut, **en place**.
 
     La fusion modifie les objets existants (clear/update) et ne les remplace pas : les
-    regexes RE_COUNTRIES, RE_STACK et RE_TARGETS sont compilées plus bas depuis ces mêmes
-    objets. Les remplacer laisserait les regexes pointer sur les anciennes listes.
+    regexes RE_COUNTRIES, RE_STACK et RE_TARGETS sont recompilées depuis ces mêmes objets
+    par `_recompiler_perimetre()`, en fin de fonction — un appel à la main qui ajoutait une
+    stack laissait sinon les regexes sur l'ancienne liste.
     """
     for code, definition in validee.get("countries", {}).items():
         if definition is None:
@@ -755,16 +756,20 @@ def appliquer_configuration(validee: dict) -> None:
     if "targets" in validee:
         KEYWORDS_TARGETS.clear()
         KEYWORDS_TARGETS.extend(validee["targets"])
+    _recompiler_perimetre()
 
 
-def _charger_perimetre() -> None:
-    """Applique config.json au chargement ; fichier absent → valeurs par défaut intactes."""
+def charger_perimetre() -> None:
+    """Applique `CONFIG_FILE` et recompile les regexes du perimetre ; sans fichier, rien.
+
+    Appelee au demarrage d'un run, **pas** a l'import : un `import veille` ne doit ni lire le
+    disque ni echouer sur une configuration (S-17). Un fichier invalide echoue donc la ou le
+    run peut le rapporter, et les tests peuvent importer le module sans preparer un dossier.
+    L'appel est idempotent : la meme configuration reappliquee redonne les memes listes.
+    """
     chargee = charger_configuration(CONFIG_FILE)
     if chargee:
         appliquer_configuration(valider_configuration(chargee))
-
-
-_charger_perimetre()
 
 # Signaux d'exploitation : pondérés plus fort que la simple stack.
 KEYWORDS_THREATS = [
@@ -840,6 +845,14 @@ RE_STACK = {name: _pattern(words) for name, words in STACK_PRODUCTS.items()}
 # « box » nu : refusé après « black » et devant « office / model / set / cutter / plot / art ».
 RE_BOX_BARE = re.compile(
     r"(?<!black )\bbox\b(?!\s?(?:office|model|set|cutter|plot|art)\b)", re.IGNORECASE)
+
+
+def _recompiler_perimetre() -> None:
+    """Recalcule les regexes qui derivent du perimetre, apres une configuration."""
+    global RE_COUNTRIES, RE_TARGETS, RE_STACK
+    RE_COUNTRIES = {code: _pattern(info["keywords"]) for code, info in COUNTRIES.items()}
+    RE_TARGETS = _pattern(KEYWORDS_TARGETS)
+    RE_STACK = {name: _pattern(words) for name, words in STACK_PRODUCTS.items()}
 
 
 def detect_actors(text: str) -> tuple[str, ...]:
@@ -3278,6 +3291,7 @@ def collect_source(source: dict, since: datetime, seen: set[str]) -> tuple[list[
 
 def check_feeds(session: requests.Session | None = None) -> int:
     """Mode `--check-feeds` : teste les flux et signale les morts, sans envoyer d'e-mail."""
+    charger_perimetre()
     session = session or create_session()
     ok = 0
     problems: list[str] = []
@@ -3322,6 +3336,7 @@ def check_feeds(session: requests.Session | None = None) -> int:
 
 def check_country_links(session: requests.Session | None = None) -> int:
     """Mode `--check-links` : vérifie que tous les liens nationaux des rubriques répondent."""
+    charger_perimetre()
     session = session or create_session()
     ok = 0
     problems: list[str] = []
@@ -6041,6 +6056,7 @@ def main() -> int:
 
 
 def _main_sous_verrou() -> int:
+    charger_perimetre()
     config = None if PREVIEW else validate_config()  # l'aperçu n'envoie rien : pas de SMTP requis
     now = datetime.now(TZ)
     today = now.date().isoformat()
@@ -6591,6 +6607,7 @@ def main_alert() -> int:
 
 
 def _main_alert_sous_verrou() -> int:
+    charger_perimetre()
     canaux = _cibles_webhooks()
     utilisables = [cible for cible in canaux if _cible_utilisable(cible)]
     besoin_smtp = ALERT_MAIL or not utilisables

@@ -960,14 +960,38 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
         "lien sans source : " + ", ".join(sorted(set(veille.SOURCE_LINKS) - declarees))
         + " ; sources sans lien : " + ", ".join(sorted(declarees - set(veille.SOURCE_LINKS))))
 
-    appeles = (_collecteurs_appeles(veille._main_sous_verrou)
-               | _collecteurs_appeles(veille._main_alert_sous_verrou))
-    appeles -= {"collect_rss", "collect_source"}          # le pool les appelle sans leur nom
-    manquants = set(collecteurs) - appeles
-    en_trop = appeles - set(collecteurs)
-    assert not manquants and not en_trop, (
-        f"declare mais non appele : {sorted(manquants)} ; "
-        f"appele mais non declare : {sorted(en_trop)}")
+    # S-17 : une seule table pour les deux chemins. Chaque entree doit appeler exactement un
+    # collecteur, et les deux fonctions de collecte doivent passer par `collecter_apis` — sinon
+    # les onze blocs se remettent a diverger.
+    appeles: dict[str, str] = {}
+    for nom_source, fonction in veille.COLLECTEURS:
+        noms = {appele for appele in fonction.__code__.co_names
+                if appele.startswith("collect_")}
+        assert len(noms) == 1, f"{nom_source}: {sorted(noms)}"
+        appeles[noms.pop()] = nom_source
+    assert appeles == collecteurs, appeles
+    assert len({nom for nom, _ in veille.COLLECTEURS}) == len(veille.COLLECTEURS)
+
+    import inspect
+
+    for chemin in (veille._main_sous_verrou, veille._main_alert_sous_verrou):
+        assert "collecter_apis(" in inspect.getsource(chemin), chemin.__name__
+
+
+def test_collecter_apis_ne_laisse_pas_une_panne_arreter_le_run(monkeypatch):
+    """S-17 : la frontiere unique traduit une exception en erreur de source, pas en arret."""
+    def casse(session, since, seen):
+        raise RuntimeError("boum")
+
+    monkeypatch.setattr(veille, "COLLECTEURS", (
+        ("Source cassee", casse),
+        ("Source saine", lambda session, since, seen: ([], None)),
+    ))
+
+    resultats = veille.collecter_apis(object(), datetime.now(timezone.utc), set())
+
+    assert resultats[0] == ([], "Source cassee: unexpected error (RuntimeError)")
+    assert resultats[1] == ([], None)
 
 
 def test_les_cert_nationaux_ajoutes_pesent_trois():

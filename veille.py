@@ -5994,6 +5994,44 @@ def verrou_etat(nom: str = ".moteur.verrou"):
         fichier.close()
 
 
+#: Les onze collecteurs d'API, dans l'ordre du rapport. Une seule liste pour les deux chemins :
+#: `main()` et `main_alert()` portaient chacun les memes onze blocs `try/except` copies, et
+#: oublier un bloc dans l'un des deux transformait une panne de collecteur en arret du run
+#: (audit du 12 decembre, S-17). Les lambdas absorbent les signatures reelles : certains
+#: collecteurs ne prennent pas `since`, d'autres pas `seen`.
+COLLECTEURS = (
+    (SOURCE_KEV, lambda session, since, seen: collect_cisa_kev(session, seen)),
+    (SOURCE_GITHUB, lambda session, since, seen: collect_github_advisories(session, since)),
+    (SOURCE_RANSOMWARE_API,
+     lambda session, since, seen: collect_ransomware_victims(session, since)),
+    (SOURCE_HIBP, lambda session, since, seen: collect_hibp(session, since)),
+    (SOURCE_EUVD, lambda session, since, seen: collect_euvd(session, since)),
+    (SOURCE_VULNCHECK, lambda session, since, seen: collect_vulncheck_kev(session, since)),
+    (SOURCE_REDHAT, lambda session, since, seen: collect_redhat(session, since)),
+    (SOURCE_SIEMENS, lambda session, since, seen: collect_siemens(session, since)),
+    (SOURCE_NVD, lambda session, since, seen: collect_nvd_vendors(session, since)),
+    (SOURCE_METASPLOIT, lambda session, since, seen: collect_metasploit_cves(session)),
+    (SOURCE_GCP, lambda session, since, seen: collect_gcp(session, since)),
+)
+
+
+def collecter_apis(session: requests.Session, since: datetime,
+                    seen: set[str]) -> list[tuple[list[Article], str | None]]:
+    """Resultats des onze collecteurs : une panne n'arrete jamais le run.
+
+    Frontiere de fiabilite unique : chaque collecteur est appele sous le meme `except`, et le
+    nom qui part au journal et dans le bandeau est celui de la table.
+    """
+    resultats: list[tuple[list[Article], str | None]] = []
+    for nom, fonction in COLLECTEURS:
+        try:
+            resultats.append(fonction(session, since, seen))
+        except Exception as exc:  # noqa: BLE001 - aucune source ne fait tomber le run
+            log.exception("%s: unexpected failure", nom)
+            resultats.append(([], f"{nom}: unexpected error ({type(exc).__name__})"))
+    return resultats
+
+
 def main() -> int:
     try:
         with verrou_etat():
@@ -6029,61 +6067,7 @@ def _main_sous_verrou() -> int:
         return 0
 
     try:
-        try:
-            results = [collect_cisa_kev(session, seen)]
-        except Exception as exc:  # noqa: BLE001 - KEV ne doit pas empêcher les RSS
-            log.exception("CISA KEV: unexpected failure")
-            results = [([], f"CISA KEV: unexpected error ({type(exc).__name__})")]
-        try:
-            results.append(collect_github_advisories(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("GitHub Advisory: unexpected failure")
-            results.append(([], f"GitHub Advisory: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_ransomware_victims(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_RANSOMWARE_API)
-            results.append(([], f"{SOURCE_RANSOMWARE_API}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_hibp(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_HIBP)
-            results.append(([], f"{SOURCE_HIBP}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_euvd(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_EUVD)
-            results.append(([], f"{SOURCE_EUVD}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_vulncheck_kev(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_VULNCHECK)
-            results.append(([], f"{SOURCE_VULNCHECK}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_redhat(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_REDHAT)
-            results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_siemens(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_SIEMENS)
-            results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_nvd_vendors(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_NVD)
-            results.append(([], f"{SOURCE_NVD}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_metasploit_cves(session))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_METASPLOIT)
-            results.append(([], f"{SOURCE_METASPLOIT}: unexpected error ({type(exc).__name__})"))
-        try:
-            results.append(collect_gcp(session, since))
-        except Exception as exc:  # noqa: BLE001
-            log.exception("%s: unexpected failure", SOURCE_GCP)
-            results.append(([], f"{SOURCE_GCP}: unexpected error ({type(exc).__name__})"))
+        results = collecter_apis(session, since, seen)
         with ThreadPoolExecutor(max_workers=8) as pool:
             results += list(pool.map(
                 lambda s: collect_source(s, since, seen), RSS_SOURCES))
@@ -6617,61 +6601,7 @@ def _main_alert_sous_verrou() -> int:
     since = datetime.now(timezone.utc) - timedelta(hours=ALERT_WINDOW_HOURS)
     session = create_session()
     demarrer_budget()
-    try:
-        results = [collect_cisa_kev(session, set())]
-    except Exception as exc:  # noqa: BLE001 - KEV ne doit pas empêcher les RSS
-        log.exception("CISA KEV: unexpected failure")
-        results = [([], f"CISA KEV: unexpected error ({type(exc).__name__})")]
-    try:
-        results.append(collect_github_advisories(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("GitHub Advisory: unexpected failure")
-        results.append(([], f"GitHub Advisory: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_ransomware_victims(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_RANSOMWARE_API)
-        results.append(([], f"{SOURCE_RANSOMWARE_API}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_hibp(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_HIBP)
-        results.append(([], f"{SOURCE_HIBP}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_euvd(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_EUVD)
-        results.append(([], f"{SOURCE_EUVD}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_vulncheck_kev(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_VULNCHECK)
-        results.append(([], f"{SOURCE_VULNCHECK}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_redhat(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_REDHAT)
-        results.append(([], f"{SOURCE_REDHAT}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_siemens(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_SIEMENS)
-        results.append(([], f"{SOURCE_SIEMENS}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_nvd_vendors(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_NVD)
-        results.append(([], f"{SOURCE_NVD}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_metasploit_cves(session))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_METASPLOIT)
-        results.append(([], f"{SOURCE_METASPLOIT}: unexpected error ({type(exc).__name__})"))
-    try:
-        results.append(collect_gcp(session, since))
-    except Exception as exc:  # noqa: BLE001
-        log.exception("%s: unexpected failure", SOURCE_GCP)
-        results.append(([], f"{SOURCE_GCP}: unexpected error ({type(exc).__name__})"))
+    results = collecter_apis(session, since, set())
     with ThreadPoolExecutor(max_workers=8) as pool:
         results += list(pool.map(lambda s: collect_source(s, since, set()), sources_alerte()))
 

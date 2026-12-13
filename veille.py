@@ -6150,6 +6150,20 @@ def _cible_utilisable(cible: dict) -> bool:
     return False
 
 
+#: Balises de diffusion Slack qu'un titre de flux pourrait faire declencher.
+_MENTIONS_SLACK = re.compile(r"<!\s*(?:here|channel|everyone|subteam\^[^>]*)\s*>", re.IGNORECASE)
+
+
+def _sans_mentions_slack(texte: str) -> str:
+    """Neutralise les balises de diffusion Slack d'un texte venu d'un flux.
+
+    `<text>` est la syntaxe de lien de Slack : un titre qui contient `<!channel>` enverrait
+    une notification a tout le salon. On rend les chevrons litteraux (`&lt;` s'affiche `<`).
+    """
+    return _MENTIONS_SLACK.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"), texte)
+
+
 def poster_alertes(texte: str) -> int:
     """Publie l'alerte sur les canaux de discussion configurés ; renvoie le nombre de succès.
 
@@ -6168,9 +6182,14 @@ def poster_alertes(texte: str) -> int:
             continue
         try:
             if genre == "slack":
-                reponse = requests.post(cible["url"], json={"text": texte}, timeout=15)
+                reponse = requests.post(cible["url"],
+                                       json={"text": _sans_mentions_slack(texte)},
+                                       timeout=15)
             elif genre == "discord":
-                reponse = requests.post(cible["url"], json={"content": texte[:1900]}, timeout=15)
+                reponse = requests.post(
+                    cible["url"],
+                    json={"content": texte[:1900], "allowed_mentions": {"parse": []}},
+                    timeout=15)
             else:                   # telegram : token et chat garantis par _cible_utilisable
                 reponse = requests.post(
                     f"https://api.telegram.org/bot{cible['token']}/sendMessage",

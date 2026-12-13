@@ -5477,6 +5477,10 @@ def build_message(sender: str, recipient: str, subject: str,
     return msg
 
 
+class LivraisonIncertaine(RuntimeError):
+    """Le serveur a peut-etre accepte le message : reessayer aveuglement peut dupliquer."""
+
+
 def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_body: str,
                *, copie: str | None = None) -> None:
     sender, password, recipient = config
@@ -5488,22 +5492,15 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
     context = ssl.create_default_context()
     last_error: Exception | None = None
     for attempt in range(1, 4):
+        serveur = None
         try:
+            # Phase 1 : connexion et authentification. Un echec ici est certain : rien n'est parti.
             if SMTP_SECURITY == "starttls":
-                with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
-                    server.starttls(context=context)
-                    server.login(sender, password)
-                    server.send_message(msg)
+                serveur = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30)
+                serveur.starttls(context=context)
             else:
-                with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30, context=context) as server:
-                    server.login(sender, password)
-                    server.send_message(msg)
-            log.info("E-mail sent successfully.")
-            if copie:
-                # H-2 : la copie de ce qui vient de partir, pour que « Ouvrir le rapport »
-                # ouvre quelque chose. Un échec d'écriture est déjà avalé par l'aide.
-                ecrire_copie_rapport(html_body, text_body, nom=copie)
-            return
+                serveur = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30, context=context)
+            serveur.login(sender, password)
         except smtplib.SMTPAuthenticationError:
             log.error("SMTP authentication refused: check EMAIL_USER / EMAIL_PASSWORD "
                       "(Gmail app password)")
@@ -5511,11 +5508,38 @@ def send_email(config: tuple[str, str, str], subject: str, html_body: str, text_
         except (smtplib.SMTPException, OSError) as exc:
             last_error = exc
             log.warning("E-mail delivery: attempt %d/3 failed (%s)", attempt, exc)
+            if serveur is not None:
+                with contextlib.suppress(Exception):
+                    serveur.close()
             if attempt < 3:
                 time.sleep(5 * attempt)
+            continue
+        # Phase 2 : le corps. Un refus explicite n'a rien livre ; une coupure apres DATA est
+        # incertaine : le serveur a pu accepter le message avant que la confirmation n'arrive.
+        try:
+            serveur.send_message(msg)
+        except (smtplib.SMTPDataError, smtplib.SMTPRecipientsRefused,
+                smtplib.SMTPSenderRefused) as exc:
+            last_error = exc
+            log.warning("E-mail delivery: attempt %d/3 failed (%s)", attempt, exc)
+            if attempt < 3:
+                time.sleep(5 * attempt)
+            continue
+        except (smtplib.SMTPException, OSError) as exc:
+            raise LivraisonIncertaine(f"livraison incertaine ({type(exc).__name__})") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                serveur.close()
+        with contextlib.suppress(Exception):
+            serveur.quit()
+        log.info("E-mail sent successfully.")
+        if copie:
+            # H-2 : la copie de ce qui vient de partir, pour que « Ouvrir le rapport »
+            # ouvre quelque chose. Un echec d'ecriture est deja avale par l'aide.
+            ecrire_copie_rapport(html_body, text_body, nom=copie)
+        return
     if last_error is not None:
         raise last_error
-
 
 def ecrire_copie_rapport(html_report: str, text_report: str,
                          dossier: str | Path = ".", nom: str = "rapport") -> list[Path]:
@@ -6090,7 +6114,12 @@ def _main_sous_verrou() -> int:
                      PREVIEW_OUT, PREVIEW_OUT)
             return 0
 
-        send_email(config, subject, html_report, text_report, copie="rapport")
+        try:
+            send_email(config, subject, html_report, text_report, copie="rapport")
+        except LivraisonIncertaine as exc:
+            # Le serveur a peut-etre accepte le message : renvoyer demain risquerait
+            # un doublon. On marque la journee comme faite, et on le dit.
+            log.error("E-mail : %s ; le rapport ne sera pas renvoye automatiquement", exc)
         meta_set(conn, META_DERNIERE_VEILLE, today)
 
         # On ne mémorise qu'APRÈS un envoi réussi : si l'envoi échoue, rien n'est perdu.
@@ -6534,6 +6563,8 @@ def _main_alert_sous_verrou() -> int:
         try:
             send_email(config, subject, html_body, text_body)
             courriel_envoye = True
+        except LivraisonIncertaine as exc:
+            log.error("Alerte : %s ; etat non memorise, un prochain passage reessaiera", exc)
         except (OSError, smtplib.SMTPException) as exc:
             if not utilisables:
                 raise

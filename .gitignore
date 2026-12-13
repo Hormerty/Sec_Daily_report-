@@ -23,3 +23,6 @@ rapport.html
 rapport.txt
 preview.html
 preview.txt
+
+# Verrou mono-instance du moteur (cree a cote des etats).
+.moteur.verrou

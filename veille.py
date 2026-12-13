@@ -5803,7 +5803,73 @@ def _preview_state():
             os.chdir(ancien)
 
 
+class EtatVerrouille(RuntimeError):
+    """Un autre moteur tient deja le verrou d'etat."""
+
+
+@contextlib.contextmanager
+def verrou_etat(nom: str = ".moteur.verrou"):
+    """Exclusion mono-instance autour de la lecture-fusion-ecriture des etats.
+
+    L'application a son propre verrou, mais le mode cache `--moteur` et un lancement direct ne
+    passent pas par lui : deux collectes pouvaient partir du meme `seen.json` perime et se
+    remplacer. Ce verrou couvre le run entier, pas seulement `os.replace`.
+    """
+    try:
+        fichier = open(nom, "a+b")
+        # Windows refuse de verrouiller un octet qui n'existe pas : le verrou a besoin d'un
+        # fichier non vide, meme d'un seul octet.
+        fichier.seek(0, os.SEEK_END)
+        if fichier.tell() == 0:
+            fichier.write(b"\0")
+            fichier.flush()
+    except OSError as exc:
+        log.warning("Verrou d'etat indisponible (%s) : le run continue", exc)
+        yield
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            try:
+                fichier.seek(0)
+                msvcrt.locking(fichier.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise EtatVerrouille(str(exc)) from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(fichier.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise EtatVerrouille(str(exc)) from exc
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                if os.name == "nt":
+                    import msvcrt
+
+                    fichier.seek(0)
+                    msvcrt.locking(fichier.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fichier.fileno(), fcntl.LOCK_UN)
+    finally:
+        fichier.close()
+
+
 def main() -> int:
+    try:
+        with verrou_etat():
+            return _main_sous_verrou()
+    except EtatVerrouille:
+        log.warning("Un autre moteur tient l'etat : ce passage ne fait rien")
+        return 0
+
+
+def _main_sous_verrou() -> int:
     config = None if PREVIEW else validate_config()  # l'aperçu n'envoie rien : pas de SMTP requis
     now = datetime.now(TZ)
     today = now.date().isoformat()
@@ -6345,6 +6411,15 @@ def render_alert(articles: list[Article], remaining: int) -> tuple[str, str, str
 
 
 def main_alert() -> int:
+    try:
+        with verrou_etat():
+            return _main_alert_sous_verrou()
+    except EtatVerrouille:
+        log.warning("Un autre moteur tient l'etat : cette alerte ne fait rien")
+        return 0
+
+
+def _main_alert_sous_verrou() -> int:
     canaux = _cibles_webhooks()
     utilisables = [cible for cible in canaux if _cible_utilisable(cible)]
     besoin_smtp = ALERT_MAIL or not utilisables

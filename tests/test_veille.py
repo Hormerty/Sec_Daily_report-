@@ -963,8 +963,8 @@ def test_chaque_collecteur_api_est_declare_dans_le_total():
         "lien sans source : " + ", ".join(sorted(set(veille.SOURCE_LINKS) - declarees))
         + " ; sources sans lien : " + ", ".join(sorted(declarees - set(veille.SOURCE_LINKS))))
 
-    appeles = (_collecteurs_appeles(veille.main)
-               | _collecteurs_appeles(veille.main_alert))
+    appeles = (_collecteurs_appeles(veille._main_sous_verrou)
+               | _collecteurs_appeles(veille._main_alert_sous_verrou))
     appeles -= {"collect_rss", "collect_source"}          # le pool les appelle sans leur nom
     manquants = set(collecteurs) - appeles
     en_trop = appeles - set(collecteurs)

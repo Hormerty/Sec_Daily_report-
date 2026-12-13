@@ -1,5 +1,4 @@
 {
-  "_commentaire": "Périmètre de veille. Copier en config.json et modifier. Les entrées absentes gardent leur valeur par défaut ; une valeur null retire l'entrée.",
   "countries": {
     "EU": {
       "name": "European Union",

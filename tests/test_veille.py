@@ -162,6 +162,21 @@ def test_le_message_id_ne_porte_pas_un_domaine_invente():
 
 # --- Périmètre éditable -----------------------------------------------------
 
+def test_l_exemple_livre_est_utilisable_tel_quel():
+    """`README` : « copier config.example.json en config.json ». Suivre l'instruction doit marcher.
+
+    L'exemple portait une cle `_commentaire` que `valider_configuration` refusait (section
+    inconnue) : le fichier que la documentation dit de copier ne chargeait pas.
+    """
+    import json
+    from pathlib import Path
+
+    exemple = Path(__file__).resolve().parents[1] / "config.example.json"
+    lu = veille.valider_configuration(json.loads(exemple.read_text(encoding="utf-8")))
+
+    assert {"countries", "stack", "targets"} <= set(lu)
+
+
 def test_configuration_absente_laisse_les_defauts(tmp_path):
     assert veille.charger_configuration(tmp_path / "absent.json") == {}
 

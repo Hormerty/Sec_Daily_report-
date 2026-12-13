@@ -19,6 +19,12 @@ import requests
 import veille
 
 
+@pytest.fixture(autouse=True)
+def _webhooks_http(monkeypatch):
+    """Les tests d'hote utilisent http : l'exception explicite est activee."""
+    monkeypatch.setenv("WEBHOOKS_HTTP", "1")
+
+
 def _article(source="X", title="t", link="https://example.com/1", tags="", cves=(), countries=()):
     return veille.Article(
         source=source,

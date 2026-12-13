@@ -6141,7 +6141,11 @@ def _cible_utilisable(cible: dict) -> bool:
         # a un hote qui n'en est pas un. Le port vide (`http://host:`) n'est pas un port.
         if morceaux.netloc.endswith(":"):
             return False
-        return (morceaux.scheme in ("http", "https")
+        # HTTPS par defaut : l'URL d'un webhook est le secret, et le texte des alertes la suit.
+        # Un serveur auto-heberge en http garde une porte explicite (WEBHOOKS_HTTP=1).
+        schema_ok = morceaux.scheme == "https" or (
+            morceaux.scheme == "http" and os.environ.get("WEBHOOKS_HTTP", "").strip() == "1")
+        return (schema_ok
                 and _hote_valide(hote)
                 and (port is None or 0 < port < 65536))
     if genre == "telegram":

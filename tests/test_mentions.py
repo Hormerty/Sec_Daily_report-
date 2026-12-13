@@ -52,3 +52,31 @@ def test_le_texte_ordinaire_reste_intact(monkeypatch):
 
     assert veille._sans_mentions_slack("Un titre normal (CVE-2026-1)") == \
         "Un titre normal (CVE-2026-1)"
+
+
+def test_un_webhook_http_est_refuse_par_defaut(monkeypatch):
+    """Audit externe 2 : le moteur applique la meme regle que l'interface."""
+    monkeypatch.delenv("WEBHOOKS_HTTP", raising=False)
+
+    assert not veille._cible_utilisable(
+        {"type": "slack", "url": "http://mattermost.interne/hooks/abc"})
+    assert veille._cible_utilisable(
+        {"type": "slack", "url": "https://hooks.slack.com/services/T000/B000/XXXX"})
+
+
+def test_un_webhook_http_passe_avec_l_exception(monkeypatch):
+    monkeypatch.setenv("WEBHOOKS_HTTP", "1")
+
+    assert veille._cible_utilisable(
+        {"type": "discord", "url": "http://mattermost.interne/hooks/abc"})
+
+
+def test_poster_alertes_ignore_un_webhook_http_sans_exception(monkeypatch):
+    appels = []
+    monkeypatch.delenv("WEBHOOKS_HTTP", raising=False)
+    monkeypatch.setattr(veille.requests, "post", lambda url, **o: appels.append(url))
+    monkeypatch.setattr(veille, "_cibles_webhooks", lambda: [
+        {"type": "slack", "url": "http://mattermost.interne/hooks/abc"}])
+
+    assert veille.poster_alertes("alerte") == 0
+    assert appels == []

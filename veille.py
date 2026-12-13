@@ -1606,9 +1606,11 @@ VULNCHECK_FICHIER = "vulncheck_known_exploited_vulnerabilities.json"
 #: Le catalogue complet pese ~6 Mo aujourd'hui, et grossit : plafond dedie, comme Elastic.
 TAILLE_MAX_VULNCHECK = 24_000_000
 #: Plafond de la taille **decompressee** du catalogue : le zip borne ci-dessus peut contenir
-#: bien plus que ce qu'il pese, et `getinfo` le dit avant la lecture. Separe pour que les
-#: tests puissent eprouver la garde sans faire echouer le telechargement.
-TAILLE_MAX_CATALOGUE = 48_000_000
+#: bien plus que ce qu'il pese, et `getinfo` le dit avant la lecture. Mesure du 13 decembre
+#: 2026 : 101 461 412 octets decompresses pour ~24 Mo telecharges (facteur 4,2) ; 48 Mo
+#: refusaient donc le vrai catalogue a chaque run. Separe du plafond de telechargement pour
+#: que les tests puissent eprouver la garde sans faire echouer le telechargement.
+TAILLE_MAX_CATALOGUE = 256_000_000
 MAX_VULNCHECK = 20
 #: Fenetre propre : les dates du catalogue sont souvent a minuit, et la fenetre du rapport
 #: (27 h) manquerait un ajout de la veille au soir. Trois jours, comme CISA KEV en a deux.

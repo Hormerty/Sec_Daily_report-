@@ -165,3 +165,8 @@ def test_un_zip_decompresse_trop_gros_est_refuse(monkeypatch, caplog):
     assert articles == []
     assert erreur and veille.SOURCE_VULNCHECK in erreur
     assert "decompresse" in caplog.text
+
+def test_le_plafond_decompresse_laisse_passer_le_vrai_catalogue():
+    """Mesure du 13/12/2026 : 101 461 412 octets decompresses. Un plafond plus bas rend la
+    source muette a chaque run, sans erreur visible dans le rapport."""
+    assert veille.TAILLE_MAX_CATALOGUE >= 128_000_000

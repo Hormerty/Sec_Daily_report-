@@ -2274,15 +2274,15 @@ def marqueur_lu() -> str | None:
 def _marquer_journee(conn: sqlite3.Connection | None, jour: str) -> None:
     """Retient le jour envoye : la base, et le marqueur fichier dans tous les cas.
 
-    Le marqueur n'est pas un repli de `conn is None` : une base en lecture seule accepte la
-    connexion, rend `None` a la lecture et refuse l'ecriture — la garde n'aurait alors ni base
-    ni marqueur. Il est donc ecrit a chaque envoi, et lu quand la base n'a rien pour ce jour ;
-    la base reste la reference quand elle repond, et un marqueur d'hier ne bloque rien.
+    La base peut manquer (open_db sans connexion) ou refuser l'ecriture (lecture seule, disque
+    plein) ; c'est pourquoi le marqueur est ecrit a chaque envoi, et lu quand la base n'a pas le
+    jour. Une base en lecture seule qui a deja servi rend la date d'hier, pas `None` : la garde
+    compare donc les deux memoires, et un marqueur d'hier ne bloque rien.
     """
     meta_set(conn, META_DERNIERE_VEILLE, jour)
     if not _write_json_atomic(MARQUEUR_DERNIERE_VEILLE, {"date": jour}):
-        log.warning("Marqueur %s non ecrit : la garde anti-doublon ne tient que par la base",
-                    MARQUEUR_DERNIERE_VEILLE)
+        log.warning("Marqueur %s non ecrit : si la base a aussi refuse l'ecriture, la garde "
+                    "n'a plus aucune memoire pour ce jour", MARQUEUR_DERNIERE_VEILLE)
 
 
 def record_source_results(conn: sqlite3.Connection | None,

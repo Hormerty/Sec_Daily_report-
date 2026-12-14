@@ -4563,20 +4563,39 @@ def collect_github_advisories(session: requests.Session, since: datetime):
     # jour, bornee par MAX_GITHUB_COLLECT, couvre toute la fenetre.
     data: list = []
     erreurs: list[str] = []
+    echecs_suite = 0
+    limite_atteinte = False
+    # Sans jeton, l'API anonyme plafonne a 60 requetes/heure : une seule page par jour, plus
+    # une requete dediee aux critiques — sur une journee a 500 avis, ce sont eux qui comptent.
+    pages_max = GITHUB_PAGES_PER_DAY if GITHUB_TOKEN else 1
+    filtres: list[dict] = []
     for jour in _github_jours(since):
-        for page in range(1, GITHUB_PAGES_PER_DAY + 1):
-            parametres = {"per_page": 100, "page": page, "published": jour}
+        filtres.append({"published": jour})
+        if not GITHUB_TOKEN:
+            filtres.append({"published": jour, "severity": "critical"})
+    for filtre in filtres:
+        for page in range(1, pages_max + 1):
+            parametres = {"per_page": 100, "page": page, **filtre}
             try:
                 lot = _github_advisories(session, url, parametres, entetes)
             except (requests.RequestException, ValueError) as exc:
-                erreurs.append(f"{jour} page {page} : {_raison_courte(exc)}")
-                break
+                erreurs.append(f"{filtre['published']} page {page} : {_raison_courte(exc)}")
+                texte_exc = str(exc)
+                if "403" in texte_exc or "429" in texte_exc:
+                    # Limite atteinte : insister ne ferait qu'empirer le quota.
+                    limite_atteinte = True
+                    break
+                echecs_suite += 1
+                if echecs_suite >= 3:
+                    break
+                continue
+            echecs_suite = 0
             if not lot:
                 break
             data.extend(lot)
             if len(lot) < 100 or len(data) >= MAX_GITHUB_COLLECT:
                 break
-        if len(data) >= MAX_GITHUB_COLLECT:
+        if limite_atteinte or len(data) >= MAX_GITHUB_COLLECT:
             break
     if not data and erreurs:
         log.warning("GitHub Advisory: %s", erreurs[0])

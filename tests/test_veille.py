@@ -2281,7 +2281,7 @@ def _advisory(numero: int, cve: str | None = None, jour: str = "2026-12-13") -> 
 
 def test_github_advisories_pagine_par_jour(monkeypatch):
     """La page unique de 100 laissait CVE-2026-93680 derriere le plafond le 30 octobre."""
-    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "jeton")
     appels = []
 
     def faux(session, url, parametres, entetes):
@@ -2305,12 +2305,20 @@ def test_github_advisories_pagine_par_jour(monkeypatch):
 
 
 def test_github_advisories_une_page_en_echec_ne_perd_pas_le_reste(monkeypatch):
-    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "jeton")
+
+    appels = []
 
     def faux(session, url, parametres, entetes):
-        if parametres["published"] == "2026-12-14":
-            raise veille.requests.ConnectionError("boom")
-        return [_advisory(1, cve="CVE-2026-0001")]
+        appels.append((parametres["published"], parametres["page"]))
+        if parametres["published"] == "2026-12-13":
+            if parametres["page"] == 1:
+                return [_advisory(i) for i in range(100)]
+            if parametres["page"] == 2:
+                raise veille.requests.ConnectionError("boom")
+            if parametres["page"] == 3:
+                return [_advisory(999, cve="CVE-2026-93680")]
+        return []
 
     monkeypatch.setattr(veille, "_github_advisories", faux)
 
@@ -2318,7 +2326,8 @@ def test_github_advisories_une_page_en_echec_ne_perd_pas_le_reste(monkeypatch):
         None, datetime(2026, 12, 13, tzinfo=timezone.utc))
 
     assert erreur is not None and "en echec" in erreur
-    assert [a.cves for a in articles] == [("CVE-2026-0001",)]
+    assert any("CVE-2026-93680" in a.cves for a in articles)
+    assert ("2026-12-13", 3) in appels
 
 
 def test_github_advisories_garde_les_critiques_sous_le_plafond(monkeypatch):
@@ -3278,3 +3287,42 @@ def test_la_simulation_du_30_octobre():
     assert nvd.score == 7
     assert github.score >= veille._alert_floor(github)
     assert nvd.corroborated_forts == 2
+
+
+def test_github_advisories_s_arrete_sur_une_limite_403(monkeypatch):
+    """Un 403 de quota ne doit pas marteler l'API : on garde ce qui est lu et on le dit."""
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "jeton")
+    appels = []
+
+    def faux(session, url, parametres, entetes):
+        appels.append((parametres["published"], parametres["page"]))
+        raise veille.requests.HTTPError("403 Client Error: rate limit exceeded")
+
+    monkeypatch.setattr(veille, "_github_advisories", faux)
+
+    articles, erreur = veille.collect_github_advisories(
+        None, datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert articles == []
+    assert erreur is not None and "403" in erreur
+    assert len(appels) == 1, appels
+
+
+def test_github_advisories_sans_jeton_lit_les_critiques(monkeypatch):
+    """Sans jeton, une requete severity=critical par jour : un critique n'est pas noye."""
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    appels = []
+
+    def faux(session, url, parametres, entetes):
+        appels.append(dict(parametres))
+        if parametres.get("severity") == "critical":
+            return [_advisory(500, cve="CVE-2026-93680") | {"severity": "critical"}]
+        return [_advisory(i) for i in range(100)]
+
+    monkeypatch.setattr(veille, "_github_advisories", faux)
+
+    articles, _ = veille.collect_github_advisories(
+        None, datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert any("CVE-2026-93680" in a.cves for a in articles)
+    assert any(appel.get("severity") == "critical" for appel in appels)

@@ -6014,13 +6014,16 @@ def build_subject(now: datetime, totals: dict) -> str:
     return sujet
 
 
-def degradation_reason(errors: list[str]) -> str | None:
+def degradation_reason(errors: list[str], total_sources: int | None = None) -> str | None:
     """Pourquoi la veille est dégradée, ou None si elle est saine.
 
     Sert deux fois, et c'est le point : avant l'envoi, pour ne pas expédier un rapport vide,
     et après, pour que le run apparaisse en rouge. Les deux jugent sur les mêmes critères.
+    `total_sources` vaut le total du rapport quotidien par défaut ; le mode alerte passe le
+    sien (les flux d'alerte et les collecteurs), qui n'est pas le même.
     """
-    total_sources = len(RSS_SOURCES) + EXTRA_SOURCES
+    if total_sources is None:
+        total_sources = len(RSS_SOURCES) + EXTRA_SOURCES
     if total_sources - len(errors) <= 0:
         return "No reachable source"
     if len(errors) > total_sources * 0.3:
@@ -6773,9 +6776,15 @@ def _main_alert_sous_verrou() -> int:
         log.info("Bootstrap: %d element(s) remembered without sending", len(majors))
         return 0
     if not majors:
-        # L'alerte n'interroge que `sources_alerte()` et les collecteurs, pas les 188 flux :
-        # comparer au total du rapport quotidien rendait cette garde inatteignable.
-        return 1 if len(errors) >= len(sources) + EXTRA_SOURCES else 0
+        # L'alerte n'interroge que `sources_alerte()` et les collecteurs, pas les 188 flux.
+        # Elle applique le même critère de dégradation que le rapport, avec son propre total :
+        # un collecteur non configuré (VulnCheck sans jeton) ne fabrique pas une erreur, mais
+        # toutes les sources réellement interrogées peuvent quand même avoir échoué.
+        raison = degradation_reason(errors, total_sources=len(sources) + EXTRA_SOURCES)
+        if raison:
+            log.error("%s ; aucune alerte envoyée, le passage reste ouvert.", raison)
+            return 1
+        return 0
     to_send = majors[:ALERT_MAX]
     reste = len(majors) - len(to_send)
     # Un courriel, et/ou des canaux de discussion. Si l'utilisateur a décoché le courriel

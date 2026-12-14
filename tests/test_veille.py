@@ -3329,15 +3329,19 @@ def test_github_advisories_sans_jeton_lit_les_critiques(monkeypatch):
 
 
 def test_une_alerte_dont_toutes_les_sources_echouent_rend_1(monkeypatch):
-    """M-1 (audit du 14 decembre) : le seuil de 189 rendait la garde inatteignable."""
+    """M-1 : sans jeton VulnCheck, un collecteur saute ne doit pas masquer la panne totale."""
     article = _article_a_alerter()
     _alerte_isolee(monkeypatch, article)
+    monkeypatch.delenv("VULNCHECK_API_KEY", raising=False)
+    monkeypatch.setattr(veille, "SECRETS_RECUS", {})
     sources = tuple({"name": f"S{i}", "url": f"https://example{i}.test/feed"}
                     for i in range(3))
     monkeypatch.setattr(veille, "sources_alerte", lambda: sources)
-    monkeypatch.setattr(veille, "collecter_apis",
-                        lambda *a, **k: [([], "api down")
-                                         for _ in range(veille.EXTRA_SOURCES)])
+    for nom in ("collect_cisa_kev", "collect_github_advisories",
+                "collect_ransomware_victims", "collect_hibp", "collect_euvd",
+                "collect_redhat", "collect_siemens", "collect_nvd_vendors",
+                "collect_metasploit_cves", "collect_gcp"):
+        monkeypatch.setattr(veille, nom, lambda *a, **k: ([], "api down"))
     monkeypatch.setattr(veille, "collect_source", lambda *a, **k: ([], "rss down"))
     monkeypatch.setattr(veille, "choose_alerts", lambda *a, **k: [])
 

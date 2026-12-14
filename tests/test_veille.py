@@ -3326,3 +3326,38 @@ def test_github_advisories_sans_jeton_lit_les_critiques(monkeypatch):
 
     assert any("CVE-2026-93680" in a.cves for a in articles)
     assert any(appel.get("severity") == "critical" for appel in appels)
+
+
+def test_une_alerte_dont_toutes_les_sources_echouent_rend_1(monkeypatch):
+    """M-1 (audit du 14 decembre) : le seuil de 189 rendait la garde inatteignable."""
+    article = _article_a_alerter()
+    _alerte_isolee(monkeypatch, article)
+    sources = tuple({"name": f"S{i}", "url": f"https://example{i}.test/feed"}
+                    for i in range(3))
+    monkeypatch.setattr(veille, "sources_alerte", lambda: sources)
+    monkeypatch.setattr(veille, "collecter_apis",
+                        lambda *a, **k: [([], "api down")
+                                         for _ in range(veille.EXTRA_SOURCES)])
+    monkeypatch.setattr(veille, "collect_source", lambda *a, **k: ([], "rss down"))
+    monkeypatch.setattr(veille, "choose_alerts", lambda *a, **k: [])
+
+    assert veille.main_alert() == 1
+
+
+def test_le_rapport_et_l_alerte_portent_le_nom_du_produit():
+    """B-10 (audit du 14 decembre) : plus de fragment francais ni d'ancien nom."""
+    html = veille.render_html({}, [], silent=[("Source X", 3, 30)])
+    texte = veille.render_text({}, [], silent=[("Source X", 3, 30)])
+    alerte = veille.render_alert([_article(title="Alerte")], 0)
+
+    assert "3 j," not in html
+    assert "3 d," in html
+    assert "3 j," not in texte
+    assert "Nours_sec_bot" not in html
+    assert "Nours_sec_bot" not in texte
+    assert "Nours_sec_bot" not in alerte[1]
+    assert "Nours_sec_bot" not in alerte[2]
+    assert "SecDailyBrief" in html
+    assert "SecDailyBrief" in texte
+    assert "SecDailyBrief" in alerte[1]
+    assert "SecDailyBrief" in alerte[2]

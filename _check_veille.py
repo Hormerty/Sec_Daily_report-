@@ -1346,9 +1346,9 @@ alerte_subject, alerte_html, alerte_text = v.render_alert([malveillant], 2)
 assert alerte_subject.startswith("🚨 Cyber alert:"), alerte_subject
 assert "Cyber security alert" in alerte_html
 assert "2 more alert(s)" in alerte_html
-assert "Nours_sec_bot" in alerte_html          # la signature figure aussi dans l'alerte
+assert "SecDailyBrief" in alerte_html          # la signature figure aussi dans l'alerte
 assert alerte_text.startswith("CYBER SECURITY ALERT")
-assert "Nours_sec_bot" in alerte_text
+assert "SecDailyBrief" in alerte_text
 assert "Stack: Box" in alerte_html              # la stack est nommée dans l'alerte
 assert v.ALERT_STACK_THRESHOLD == 5
 

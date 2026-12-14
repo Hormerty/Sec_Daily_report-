@@ -277,7 +277,7 @@ _FEED_ACCEPT = ("application/rss+xml, application/atom+xml, application/xml;q=0.
 # Agent de repli, honnête sur l'identité du client. Plusieurs sites refusent un client qui se
 # déclare navigateur sans en être un (Schneier, NVISO, Hackmageddon répondent 403 ou coupent la
 # connexion) alors qu'ils acceptent un agent de lecteur de flux.
-FEED_READER_UA = "Nours_sec_bot/1.0 (+https://github.com/Hormerty/Sec_Daily_report-)"
+FEED_READER_UA = "SecDailyBrief/1.0 (+https://github.com/Hormerty/Sec_Daily_report-)"
 
 #: Un 429 ou une panne serveur ne se corrige pas en changeant d'agent : réessayer sous un autre
 #: nom multiplie les requêtes et aggrave le dépassement de quota. Ces codes remontent tels quels.
@@ -5297,7 +5297,7 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
         parts.append(
             '<p style="background:#fff3cd;padding:8px;border-radius:4px">🔇 Silent sources '
             '(feed still answering, beyond its expected cadence): '
-            + e(", ".join(f"{nom} ({age} j, cadence {cadence})"
+            + e(", ".join(f"{nom} ({age} d, cadence {cadence})"
                           for nom, age, cadence in silent[:10]))
             + "</p>"
         )
@@ -5499,7 +5499,7 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
     parts.append(
         '<div style="margin-top:26px;padding:12px;background:#f8f9fa;'
         'border-top:3px solid #d9534f;text-align:center">'
-        '<p style="margin:0;font-size:15px;color:#333">Generated automatically by Nours_sec_bot</p>'
+        '<p style="margin:0;font-size:15px;color:#333">Generated automatically by SecDailyBrief</p>'
         # La légende et la liste des sources vivaient en tête, identiques chaque matin, sur une
         # trentaine de lignes. Elles tiennent désormais en un lien, au pied.
         '<p style="margin:6px 0 0;font-size:11px;color:#888">'
@@ -5628,7 +5628,7 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
         lines.append("\n##### TREND (previous 7 days) #####\n" + trend_line(stats)
                      + "\n" + sources_line(stats))
     lines.append("\n" + "-" * 58)
-    lines.append("Generated automatically by Nours_sec_bot")
+    lines.append("Generated automatically by SecDailyBrief")
     return "\n".join(lines)
 
 
@@ -6385,7 +6385,6 @@ ALERT_MAX = _env_int("ALERT_MAX", 5, 1, "ALERTE_MAX")   # alertes par e-mail ; l
 # ([{"type": "slack", "url": …}]) fournie par l'application. Sans aucun canal actif, le
 # courriel reprend la main : mieux vaut un envoi de trop qu'une alerte perdue.
 ALERT_MAIL = _env_bool("ALERT_MAIL", True)
-WEBHOOKS_BRUT = os.environ.get("WEBHOOKS", "").strip()
 ALERT_MODE = "--alerte" in sys.argv[1:] or _env_bool("MODE_ALERTE", False)
 
 
@@ -6703,7 +6702,7 @@ def render_alert(articles: list[Article], remaining: int) -> tuple[str, str, str
         '<div style="margin-top:20px;padding:10px;background:#f8f9fa;'
         'border-top:3px solid #d9534f;text-align:center">'
         '<p style="margin:0;font-size:14px;color:#333">Generated automatically by '
-        '<b style="color:#d9534f;font-size:17px">Nours_sec_bot</b></p></div>'
+        '<b style="color:#d9534f;font-size:17px">SecDailyBrief</b></p></div>'
     )
     html_body = (
         '<div style="font-family:Arial,Helvetica,sans-serif;max-width:680px;margin:auto">'
@@ -6712,7 +6711,7 @@ def render_alert(articles: list[Article], remaining: int) -> tuple[str, str, str
         + f'<p style="font-size:12px;color:#777">{html.escape(footer)}</p>'
         + signature + "</div>")
     text_body = ("CYBER SECURITY ALERT\n\n" + "\n\n".join(blocks_text)
-                 + f"\n\n{footer}\n\n" + "-" * 58 + "\nGenerated automatically by Nours_sec_bot\n")
+                 + f"\n\n{footer}\n\n" + "-" * 58 + "\nGenerated automatically by SecDailyBrief\n")
     return subject, html_body, text_body
 
 
@@ -6736,9 +6735,10 @@ def _main_alert_sous_verrou() -> int:
     since = datetime.now(timezone.utc) - timedelta(hours=ALERT_WINDOW_HOURS)
     session = create_session()
     demarrer_budget()
+    sources = sources_alerte()
     results = collecter_apis(session, since, set())
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results += list(pool.map(lambda s: collect_source(s, since, set()), sources_alerte()))
+        results += list(pool.map(lambda s: collect_source(s, since, set()), sources))
 
     results = dedupe_ransomware(results)
     errors = [err for _, err in results if err]
@@ -6773,7 +6773,9 @@ def _main_alert_sous_verrou() -> int:
         log.info("Bootstrap: %d element(s) remembered without sending", len(majors))
         return 0
     if not majors:
-        return 1 if len(errors) >= len(RSS_SOURCES) + 1 else 0
+        # L'alerte n'interroge que `sources_alerte()` et les collecteurs, pas les 188 flux :
+        # comparer au total du rapport quotidien rendait cette garde inatteignable.
+        return 1 if len(errors) >= len(sources) + EXTRA_SOURCES else 0
     to_send = majors[:ALERT_MAX]
     reste = len(majors) - len(to_send)
     # Un courriel, et/ou des canaux de discussion. Si l'utilisateur a décoché le courriel

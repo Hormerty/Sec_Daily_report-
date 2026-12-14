@@ -2317,7 +2317,7 @@ def test_github_advisories_une_page_en_echec_ne_perd_pas_le_reste(monkeypatch):
     articles, erreur = veille.collect_github_advisories(
         None, datetime(2026, 12, 13, tzinfo=timezone.utc))
 
-    assert erreur is None
+    assert erreur is not None and "en echec" in erreur
     assert [a.cves for a in articles] == [("CVE-2026-0001",)]
 
 
@@ -3203,3 +3203,78 @@ def test_le_cvss_de_la_fiche_nvd_entre_dans_le_score(monkeypatch):
     assert len(articles) == 1
     assert articles[0].cvss == 9.8
     assert articles[0].score >= 5, articles[0].score
+
+
+def test_nvd_respecte_le_plafond_par_editeur(monkeypatch):
+    monkeypatch.setattr(veille, "NVD_API_KEY", "")
+    monkeypatch.setattr(veille, "NVD_VENDORS", ("ibm",))
+    monkeypatch.setattr(veille.time, "sleep", lambda _: None)
+    fiches = []
+    for i in range(15):
+        fiches.append({"cve": {
+            "id": f"CVE-2026-{i:05d}", "published": "2026-12-13T10:00:00.000",
+            "descriptions": [{"lang": "en", "value": "IBM produit quelque chose."}],
+            "metrics": {}, "configurations": [],
+        }})
+
+    class Session:
+        def get(self, url, **options):
+            return _ReponseAdvisory({"vulnerabilities": fiches})
+
+    articles, erreur = veille.collect_nvd_vendors(
+        Session(), datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert len(articles) == veille.NVD_VENDOR_MAX == 10
+
+
+def test_nvd_respecte_le_plafond_total(monkeypatch):
+    monkeypatch.setattr(veille, "NVD_API_KEY", "")
+    monkeypatch.setattr(veille, "NVD_VENDORS", ("ibm",))
+    monkeypatch.setattr(veille, "NVD_MAX", 5)
+    monkeypatch.setattr(veille.time, "sleep", lambda _: None)
+    fiches = [{"cve": {
+        "id": f"CVE-2026-{i:05d}", "published": "2026-12-13T10:00:00.000",
+        "descriptions": [{"lang": "en", "value": "IBM produit quelque chose."}],
+        "metrics": {}, "configurations": [],
+    }} for i in range(10)]
+
+    class Session:
+        def get(self, url, **options):
+            return _ReponseAdvisory({"vulnerabilities": fiches})
+
+    articles, _ = veille.collect_nvd_vendors(
+        Session(), datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert len(articles) == 5
+
+
+def test_deux_sources_fortes_battent_le_plafond_d_age():
+    article = _article(source="Sploitus", link="https://example.com/vieux",
+                       cves=("CVE-2020-0001",))
+    article.score = 16
+    veille.apply_corroboration(
+        {"Sploitus": [article]},
+        {"CVE-2020-0001": {"Sploitus", "CISA KEV", "GitHub Advisory"}})
+
+    assert article.corroborated == 3
+    assert article.corroborated_forts == 2
+    assert article.score == 16 + veille.CORROBORATION_BONUS_DEUX
+
+
+def test_la_simulation_du_30_octobre():
+    """GitHub 14 + NVD 5, deux sources fortes : 16 et 7, GitHub au-dessus du seuil d'alerte."""
+    github = _article(source="GitHub Advisory", link="https://example.com/g",
+                      cves=("CVE-2026-93680",))
+    github.score = 14
+    nvd = _article(source="NVD (éditeurs)", link="https://example.com/n",
+                   cves=("CVE-2026-93680",))
+    nvd.score = 5
+    veille.apply_corroboration(
+        {"GitHub Advisory": [github], "NVD (éditeurs)": [nvd]},
+        {"CVE-2026-93680": {"GitHub Advisory", "NVD (éditeurs)"}})
+
+    assert github.score == 16
+    assert nvd.score == 7
+    assert github.score >= veille._alert_floor(github)
+    assert nvd.corroborated_forts == 2

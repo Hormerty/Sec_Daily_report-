@@ -175,3 +175,15 @@ def test_le_plafond_decompresse_laisse_passer_le_vrai_catalogue():
 def test_le_plafond_de_telechargement_couvre_le_catalogue_mesure():
     """M-1 : 101 461 412 octets decompresses pour ~24,16 Mo telecharges le 13/12/2026."""
     assert veille.TAILLE_MAX_VULNCHECK >= 2 * 24_157_479
+
+
+def test_le_detail_dit_la_date_d_ajout_au_kev(monkeypatch):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    session = _session([_record("CVE-2026-0001", 1, canaries=True)])
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert erreur is None and len(articles) == 1
+    assert "ajouté au KEV le" in articles[0].detail

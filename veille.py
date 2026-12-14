@@ -4034,6 +4034,8 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
     if erreurs and not articles:
         return [], f"{SOURCE_NVD}: {'; '.join(erreurs[:2])}"
     log.info("%s: %d new", SOURCE_NVD, len(articles))
+    if len(articles) >= NVD_MAX:
+        log.info("NVD (éditeurs): plafond %d atteint, la suite au run suivant", NVD_MAX)
     return articles, None
 
 
@@ -4642,7 +4644,12 @@ def collect_github_advisories(session: requests.Session, since: datetime):
     # Les critiques d'abord : le plafond de conservation ne doit pas noyer une CVE 9.8.
     articles.sort(key=lambda a: (a.severity == "🔴", a.score, a.date), reverse=True)
     log.info("GitHub Advisory: %d new", len(articles))
-    return _plafonner(articles, MAX_GITHUB_ADVISORIES, "GitHub Advisory"), None
+    gardees = _plafonner(articles, MAX_GITHUB_ADVISORIES, "GitHub Advisory")
+    if erreurs:
+        # Une page perdue est une couverture partielle : le bandeau doit le dire, pas un log INFO.
+        log.warning("GitHub Advisory: %d page(s) en echec", len(erreurs))
+        return gardees, f"GitHub Advisory: {len(erreurs)} page(s) en echec"
+    return gardees, None
 
 
 def top_vendors(vulns: list[dict], today: str, days: int = VENDORS_DAYS,

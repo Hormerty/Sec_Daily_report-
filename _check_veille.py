@@ -1148,7 +1148,7 @@ _art_kev_vieux = v.Article(source="CISA KEV", title="t", link="https://c/3",
 _groupes_cov = {"A": [_art_vieux_isole], "B": [_art_vieux_couvert, _art_kev_vieux]}
 v.apply_corroboration(_groupes_cov, {
     "CVE-2021-44228": {"Sploitus"},
-    "CVE-2019-19781": {"Sploitus", "BleepingComputer", "The Record", "CISA KEV"},
+    "CVE-2019-19781": {"Sploitus", "CISA KEV", "GitHub Advisory", "NVD (éditeurs)"},
     "CVE-2018-13379": {"CISA KEV"},
 })
 assert _art_vieux_isole.score == v.CRITICAL_THRESHOLD - 1, _art_vieux_isole.score

@@ -4156,7 +4156,8 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
         if cisa is not None:
             jours = (cisa - ajout).days
             avant = f"VulnCheck {jours} j avant CISA" if jours > 0 else "dans CISA"
-        detail = " · ".join([x for x in (avant, ", ".join(marques), description) if x])
+        detail = " · ".join([x for x in (f"ajouté au KEV le {ajout:%Y-%m-%d}", avant,
+                                          ", ".join(marques), description) if x])
         text = f"{titre} {description}"
         countries = detect_countries(text)
         tags = analyse_badges(text, countries)

@@ -2267,63 +2267,87 @@ class _ReponseAdvisory:
         return None
 
 
-class _SessionAdvisory:
-    def __init__(self):
-        self.appels = []
-
-    def get(self, url, params=None, **k):
-        params = dict(params or {})
-        self.appels.append(params)
-        if params.get("type") == "malware":
-            return _ReponseAdvisory([{
-                "published_at": "2026-11-24T10:00:00Z",
-                "html_url": "https://github.com/advisories/GHSA-mmmm-nnnn-oooo",
-                "ghsa_id": "GHSA-mmmm-nnnn-oooo",
-                "cve_id": None,
-                "summary": "Malicious code in eva (npm)",
-                "severity": None,
-                "cvss": None,
-            }])
-        return _ReponseAdvisory([{
-            "published_at": "2026-11-25T10:00:00Z",
-            "html_url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
-            "ghsa_id": "GHSA-aaaa-bbbb-cccc",
-            "cve_id": "CVE-2026-1111",
-            "summary": "Prototype pollution in eva",
-            "severity": "high",
-            "cvss": {"score": 8.1},
-        }])
+def _advisory(numero: int, cve: str | None = None, jour: str = "2026-12-13") -> dict:
+    return {
+        "published_at": f"{jour}T10:00:00Z",
+        "html_url": f"https://github.com/advisories/GHSA-{numero:04d}",
+        "ghsa_id": f"GHSA-{numero:04d}",
+        "cve_id": cve,
+        "summary": f"Advisory {numero}",
+        "severity": "high",
+        "cvss": {"score": 8.1},
+    }
 
 
-def test_github_advisories_couvre_aussi_les_paquets_malveillants(monkeypatch):
+def test_github_advisories_pagine_par_jour(monkeypatch):
+    """La page unique de 100 laissait CVE-2026-93680 derriere le plafond le 30 octobre."""
     monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
-    session = _SessionAdvisory()
+    appels = []
+
+    def faux(session, url, parametres, entetes):
+        appels.append(dict(parametres))
+        jour, page = parametres["published"], parametres["page"]
+        if jour == "2026-12-13" and page == 1:
+            return [_advisory(i) for i in range(100)]
+        if jour == "2026-12-13" and page == 2:
+            return [_advisory(999, cve="CVE-2026-93680")]
+        return []
+
+    monkeypatch.setattr(veille, "_github_advisories", faux)
 
     articles, erreur = veille.collect_github_advisories(
-        session, datetime(2026, 11, 1, tzinfo=timezone.utc))
+        None, datetime(2026, 12, 13, tzinfo=timezone.utc))
 
     assert erreur is None
-    assert {a.link for a in articles} == {
-        "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
-        "https://github.com/advisories/GHSA-mmmm-nnnn-oooo"}
-    assert any("Malicious code in eva" in a.title for a in articles)
-    assert any(appel.get("type") == "malware" for appel in session.appels)
+    assert any("CVE-2026-93680" in a.cves for a in articles)
+    pages = [appel["page"] for appel in appels if appel["published"] == "2026-12-13"]
+    assert pages == [1, 2], pages
 
 
-def test_github_advisories_malware_en_echec_ne_perd_pas_le_reste(monkeypatch):
+def test_github_advisories_une_page_en_echec_ne_perd_pas_le_reste(monkeypatch):
     monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
 
-    class SessionPartielle(_SessionAdvisory):
-        def get(self, url, params=None, **k):
-            if (params or {}).get("type") == "malware":
-                raise veille.requests.ConnectionError("boom")
-            return super().get(url, params=params, **k)
+    def faux(session, url, parametres, entetes):
+        if parametres["published"] == "2026-12-14":
+            raise veille.requests.ConnectionError("boom")
+        return [_advisory(1, cve="CVE-2026-0001")]
+
+    monkeypatch.setattr(veille, "_github_advisories", faux)
 
     articles, erreur = veille.collect_github_advisories(
-        SessionPartielle(), datetime(2026, 11, 1, tzinfo=timezone.utc))
+        None, datetime(2026, 12, 13, tzinfo=timezone.utc))
 
     assert erreur is None
-    assert [a.link for a in articles] == ["https://github.com/advisories/GHSA-aaaa-bbbb-cccc"]
+    assert [a.cves for a in articles] == [("CVE-2026-0001",)]
+
+
+def test_github_advisories_garde_les_critiques_sous_le_plafond(monkeypatch):
+    """Le plafond de conservation ne doit pas noyer une CVE 9.8 derriere des avis hauts."""
+    monkeypatch.setattr(veille, "GITHUB_TOKEN", "")
+    monkeypatch.setattr(veille, "MAX_GITHUB_ADVISORIES", 3)
+
+    def faux(session, url, parametres, entetes):
+        lot = []
+        for i in range(3):
+            avis = _advisory(i)
+            avis["severity"] = "high"
+            avis["summary"] = f"High {i}"
+            lot.append(avis)
+        critique = _advisory(9, cve="CVE-2026-9999")
+        critique["severity"] = "critical"
+        critique["cvss"] = {"score": 9.8}
+        lot.append(critique)
+        return lot if parametres["page"] == 1 else []
+
+    monkeypatch.setattr(veille, "_github_advisories", faux)
+
+    articles, _ = veille.collect_github_advisories(
+        None, datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert len(articles) == 3
+    assert any("CVE-2026-9999" in a.cves for a in articles)
+
+
 # --- M-5 et M-6 : lectures bornees, champs JSON inattendus --------------------------------
 
 
@@ -2883,19 +2907,24 @@ def test_la_corroboration_ne_cumule_pas_les_sources_de_deux_cve():
     article.score = 10
     veille.apply_corroboration(
         {"X": [article]},
-        {"CVE-2026-0001": {"A", "B"}, "CVE-2026-0002": {"A", "C"}})
+        {"CVE-2026-0001": {"GitHub Advisory", "NVD (éditeurs)"},
+         "CVE-2026-0002": {"GitHub Advisory", "CERT-FR"}})
 
     assert article.corroborated == 2
-    assert article.score == 10, "deux sources ne doivent pas declencher le bonus de trois"
+    assert article.corroborated_forts == 2
+    assert article.score == 10 + veille.CORROBORATION_BONUS_DEUX
 
 
 def test_la_corroboration_compte_une_cve_couverte_par_trois_sources():
     """Le cas positif : une meme CVE couverte par trois sources garde son bonus."""
     article = _article(source="X", link="https://example.com/c2", cves=("CVE-2026-0003",))
     article.score = 10
-    veille.apply_corroboration({"X": [article]}, {"CVE-2026-0003": {"A", "B", "C"}})
+    veille.apply_corroboration(
+        {"X": [article]},
+        {"CVE-2026-0003": {"GitHub Advisory", "NVD (éditeurs)", "CERT-FR"}})
 
     assert article.corroborated == 3
+    assert article.corroborated_forts == 3
     assert article.score == 10 + veille.CORROBORATION_BONUS
 
 
@@ -3126,3 +3155,51 @@ def test_un_flux_a_entite_externe_ne_lit_pas_le_fichier(tmp_path):
 
     titres = " ".join(str(entree.get("title", "")) for entree in parse.entries)
     assert "TOPSECRET" not in titres
+
+
+def test_deux_sources_faibles_ne_declenchent_aucun_bonus():
+    """Deux blogs ne valent pas NVD + GitHub : seules les sources de poids 3 comptent."""
+    article = _article(source="The Hacker News", link="https://example.com/faible",
+                       cves=("CVE-2026-0004",))
+    article.score = 10
+    veille.apply_corroboration(
+        {"The Hacker News": [article]},
+        {"CVE-2026-0004": {"The Hacker News", "BleepingComputer"}})
+
+    assert article.corroborated == 2
+    assert article.corroborated_forts == 0
+    assert article.score == 10
+
+
+def test_le_cvss_de_la_fiche_nvd_entre_dans_le_score(monkeypatch):
+    """Une CVE 9.8 de la fiche NVD ne pesait que 2 points : le CVSS doit compter."""
+    monkeypatch.setattr(veille, "NVD_API_KEY", "")
+    monkeypatch.setattr(veille, "NVD_VENDORS", ("ibm",))
+    monkeypatch.setattr(veille.time, "sleep", lambda _: None)
+
+    fiche = {
+        "vulnerabilities": [{
+            "cve": {
+                "id": "CVE-2026-93680",
+                "published": "2026-12-13T10:00:00.000",
+                "descriptions": [{"lang": "en", "value":
+                                  "IBM Langflow OSS could allow a remote attacker to bypass "
+                                  "security restrictions due to improper authentication."}],
+                "metrics": {"cvssMetricV31": [{"cvssData": {
+                    "baseScore": 9.8, "baseSeverity": "CRITICAL"}}]},
+                "configurations": [],
+            }
+        }]
+    }
+
+    class Session:
+        def get(self, url, **options):
+            return _ReponseAdvisory(fiche)
+
+    articles, erreur = veille.collect_nvd_vendors(
+        Session(), datetime(2026, 12, 13, tzinfo=timezone.utc))
+
+    assert erreur is None
+    assert len(articles) == 1
+    assert articles[0].cvss == 9.8
+    assert articles[0].score >= 5, articles[0].score

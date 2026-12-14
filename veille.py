@@ -139,6 +139,10 @@ META_DERNIERE_VEILLE = "derniere_veille"
 MARQUEUR_DERNIERE_VEILLE = "derniere_veille.json"
 FORCE_VEILLE = _env_bool("FORCE_VEILLE", False)
 MAX_KEV = 25
+#: GitHub : lecture paginee par jour, plafond de collecte puis de conservation.
+MAX_GITHUB_COLLECT = _env_int("MAX_GITHUB_COLLECT", 1000, 100)
+GITHUB_PAGES_PER_DAY = _env_int("GITHUB_PAGES_PER_DAY", 10, 1)
+MAX_GITHUB_ADVISORIES = _env_int("MAX_GITHUB_ADVISORIES", 200, 25)
 TIMEOUT = 15
 #: Duree totale d'une reponse, en secondes : `TIMEOUT` ne borne que chaque lecture de socket,
 #: donc un serveur qui distille son corps un octet a la fois ne le depasse jamais. Sans cette
@@ -896,6 +900,10 @@ CORROBORATION_MIN = _env_int("CORROBORATION_MIN", 3, 2)
 # Un blog peut se taire deux mois sans etre en panne ; un avis, non.
 SEUIL_SILENCE_BLOG = _env_int("SEUIL_SILENCE_BLOG", 45, 7)
 CORROBORATION_BONUS = _env_int("CORROBORATION_BONUS", 3, 0)
+#: Deux sources *fortes* (NVD + GitHub) suffisent pour un signal ; trois pour le plein.
+CORROBORATION_BONUS_DEUX = _env_int("CORROBORATION_BONUS_DEUX", 2, 0)
+#: Une source est « forte » a partir de ce poids : NVD, GitHub, KEV, CERT et PSIRT.
+POIDS_SOURCE_FORTE = _env_int("POIDS_SOURCE_FORTE", 3, 1)
 
 # Pays de proximite immediate : Benelux et France, la ou se trouve le siege. Une mention de ces
 # pays pese plus lourd que le reste de l'empreinte IBM, victimes ransomware comprises.
@@ -2041,7 +2049,7 @@ SOURCE_WEIGHTS = {
     "Ransomware.live": 1, "Help Net Security (Ransomware)": 1,
     "Ransomware.live (victims)": 2,
     "Have I Been Pwned": 2, "EUVD (ENISA)": 3,
-    "NVD (éditeurs)": 2,
+    "NVD (éditeurs)": 3,
     "Metasploit (CVE armées)": 3,
     "GCP (bulletins)": 3,
     "RansomLook": 2,
@@ -2125,6 +2133,7 @@ class Article:
     cvss: float | None = None                          # gravité technique (0 à 10)
     product: str | None = None                         # éditeur et produit visés (issu du CPE NVD)
     corroborated: int = 0                              # sources distinctes ayant couvert la CVE
+    corroborated_forts: int = 0                        # dont sources de poids >= 3
     also_covered: list[tuple[str, str]] = field(default_factory=list)  # (source, lien) de la même CVE
 
 
@@ -2892,6 +2901,19 @@ def _valeur_cvss(brut) -> float | None:
         return float(brut)
     except (TypeError, ValueError):
         return None
+
+
+def _cvss_du_cve(cve: dict) -> tuple[float | None, str]:
+    """(score CVSS, gravite du fournisseur) depuis les metriques d'une fiche NVD."""
+    for cle in ("cvssMetricV31", "cvssMetricV40", "cvssMetricV30", "cvssMetricV2"):
+        for metrique in cve.get("metrics", {}).get(cle) or []:
+            if not isinstance(metrique, dict):
+                continue
+            donnees = metrique.get("cvssData") or {}
+            score = _valeur_cvss(donnees.get("baseScore"))
+            if score is not None:
+                return score, str(donnees.get("baseSeverity") or "").lower()
+    return None, ""
 
 
 def _corps_borne(reponse, plafond: int | None = None) -> bytes:
@@ -3914,8 +3936,8 @@ NVD_VENDORS = (
     "confluence", "jira", "okta", "adobe", "oracle", "manageengine",
     "proton", "yahoo", "ibm", "qradar", "aspera", "avigilon",
 )
-NVD_VENDOR_MAX = 3    # par editeur, pour qu'un seul produit ne mange pas la rubrique
-NVD_MAX = 30          # total par collecte
+NVD_VENDOR_MAX = 10   # par editeur : un produit charge ne doit plus cacher les autres
+NVD_MAX = 100         # total par collecte
 
 
 def collect_nvd_vendors(session: requests.Session, since: datetime):
@@ -3981,7 +4003,15 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
             if produit_cpe and editeur.split()[0] not in produit_cpe:
                 continue
             texte = f"{ident} {description}"
+            cvss, _gravite = _cvss_du_cve(cve)
             score, _ = compute_criticality(texte)
+            # La fiche NVD porte le CVSS : sans lui, une CVE 9.8 ne pesait que 2 points et
+            # le second observateur (NVD) ne comptait que par sa presence (audit du 14/12).
+            if cvss is not None:
+                if cvss >= 9:
+                    score += 3
+                elif cvss >= 7:
+                    score += 1
             articles.append(Article(
                 source=SOURCE_NVD,
                 title=f"{ident}: {description[:170]}"[:300],
@@ -3994,6 +4024,7 @@ def collect_nvd_vendors(session: requests.Session, since: datetime):
                         if produit_cpe else f"NVD search: {editeur} (product not yet analysed)"),
                 score=score,
                 severity=severity_badge(score),
+                cvss=cvss,
                 cves=(ident,),
             ))
             gardes += 1
@@ -4505,6 +4536,17 @@ def _github_advisories(session: requests.Session, url: str, parametres: dict,
     return data
 
 
+def _github_jours(since: datetime) -> list[str]:
+    """Les jours UTC de la fenetre, du plus ancien au plus recent."""
+    jour = since.astimezone(timezone.utc).date()
+    fin = datetime.now(timezone.utc).date()
+    jours: list[str] = []
+    while jour <= fin:
+        jours.append(jour.isoformat())
+        jour += timedelta(days=1)
+    return jours
+
+
 def collect_github_advisories(session: requests.Session, since: datetime):
     """GitHub Advisory Database (API) : complète les flux RSS pour l'open source."""
     url = "https://api.github.com/advisories"
@@ -4513,20 +4555,31 @@ def collect_github_advisories(session: requests.Session, since: datetime):
     entetes = {"Accept": "application/vnd.github+json"}
     if GITHUB_TOKEN:
         entetes["Authorization"] = f"Bearer {GITHUB_TOKEN}"
-    parametres = {"per_page": 100, "sort": "published", "direction": "desc"}
-    try:
-        data = _github_advisories(session, url, parametres, entetes)
-    except (requests.RequestException, ValueError) as exc:
-        log.warning("GitHub Advisory: %s", exc)
-        return [], f"GitHub Advisory: {_raison_courte(exc)}"
-    # Les avis « paquet malveillant » n'ont pas de CVE : une vague d'avis CVE les sort des cent
-    # plus récents, et la couverture retombait à « au mieux ». Une requête dédiée les ramène.
-    # Un échec de cette seconde requête ne perd pas la première : la source reste lisible.
-    try:
-        data += _github_advisories(session, url, {**parametres, "type": "malware"}, entetes)
-    except (requests.RequestException, ValueError) as exc:
-        log.warning("GitHub Advisory (malware): %s", exc)
-
+    # Une seule page de 100 ne couvrait que les avis les plus recents : le 30 octobre,
+    # CVE-2026-93680 (publiee la veille a 18:31) etait derriere la page. La pagination par
+    # jour, bornee par MAX_GITHUB_COLLECT, couvre toute la fenetre.
+    data: list = []
+    erreurs: list[str] = []
+    for jour in _github_jours(since):
+        for page in range(1, GITHUB_PAGES_PER_DAY + 1):
+            parametres = {"per_page": 100, "page": page, "published": jour}
+            try:
+                lot = _github_advisories(session, url, parametres, entetes)
+            except (requests.RequestException, ValueError) as exc:
+                erreurs.append(f"{jour} page {page} : {_raison_courte(exc)}")
+                break
+            if not lot:
+                break
+            data.extend(lot)
+            if len(lot) < 100 or len(data) >= MAX_GITHUB_COLLECT:
+                break
+        if len(data) >= MAX_GITHUB_COLLECT:
+            break
+    if not data and erreurs:
+        log.warning("GitHub Advisory: %s", erreurs[0])
+        return [], f"GitHub Advisory: {erreurs[0]}"
+    if erreurs:
+        log.info("GitHub Advisory: %d page(s) en echec", len(erreurs))
     articles = []
     vus: set[str] = set()
     for adv in data:
@@ -4585,9 +4638,10 @@ def collect_github_advisories(session: requests.Session, since: datetime):
                 cvss=cvss,
             )
         )
-    articles.sort(key=lambda a: (a.score, a.date), reverse=True)
+    # Les critiques d'abord : le plafond de conservation ne doit pas noyer une CVE 9.8.
+    articles.sort(key=lambda a: (a.severity == "🔴", a.score, a.date), reverse=True)
     log.info("GitHub Advisory: %d new", len(articles))
-    return _plafonner(articles, MAX_KEV, "GitHub Advisory"), None
+    return _plafonner(articles, MAX_GITHUB_ADVISORIES, "GitHub Advisory"), None
 
 
 def top_vendors(vulns: list[dict], today: str, days: int = VENDORS_DAYS,
@@ -5765,9 +5819,15 @@ def apply_corroboration(groups: dict[str, list[Article]],
             # d'elles : CVE 1 couverte par {A, B} et CVE 2 par {A, C} donnait trois sources.
             a.corroborated = max(
                 (len(cve_sources.get(c, set())) for c in a.cves), default=0)
+            a.corroborated_forts = max(
+                (sum(1 for nom in cve_sources.get(c, ())
+                     if SOURCE_WEIGHTS.get(nom, 0) >= POIDS_SOURCE_FORTE)
+                 for c in a.cves), default=0)
             avant = a.score
-            if a.corroborated >= CORROBORATION_MIN:
-                a.score += CORROBORATION_BONUS      # couverture large : le signal est réel
+            if a.corroborated_forts >= CORROBORATION_MIN:
+                a.score += CORROBORATION_BONUS
+            elif a.corroborated_forts >= 2:
+                a.score += CORROBORATION_BONUS_DEUX
             elif a.source in plafonnees:
                 annee = _oldest_cve_year(a.cves)
                 if annee and datetime.now(timezone.utc).year - annee >= 2:

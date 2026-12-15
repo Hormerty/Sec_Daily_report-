@@ -6564,13 +6564,34 @@ def _url_publique(cible: str) -> bool:
     return _hote_public(morceaux.hostname or "")
 
 
+MAX_REDIRECTIONS = 30   # valeur par defaut de requests, conservee pour les flux legitimes
+
+
+def _doit_retirer_auth(ancienne: str, nouvelle: str) -> bool:
+    """Meme regle que `requests.Session.should_strip_auth` : hote, schema ou port."""
+    try:
+        a, b = urlsplit(ancienne), urlsplit(nouvelle)
+        if (a.hostname or "").lower() != (b.hostname or "").lower():
+            return True
+        if a.scheme == "http" and b.scheme == "https":
+            return False
+        if a.scheme != b.scheme:
+            return True
+        port_a = a.port if a.port is not None else (443 if a.scheme == "https" else 80)
+        port_b = b.port if b.port is not None else (443 if b.scheme == "https" else 80)
+        return port_a != port_b
+    except ValueError:
+        return True
+
+
 def _get_publique(session, url: str, **options):
     """GET qui ne suit une redirection que si sa cible reste publique."""
     cible = url
-    for _ in range(6):
+    options_courantes = dict(options)
+    for _ in range(MAX_REDIRECTIONS + 1):
         if not _url_publique(cible):
             raise AdresseRefusee(f"hote non public : {cible}")
-        reponse = session.get(cible, allow_redirects=False, **options)
+        reponse = session.get(cible, allow_redirects=False, **options_courantes)
         code = int(getattr(reponse, "status_code", 0) or 0)
         if code not in (301, 302, 303, 307, 308):
             return reponse
@@ -6581,7 +6602,14 @@ def _get_publique(session, url: str, **options):
         if callable(fermer):
             with contextlib.suppress(OSError):
                 fermer()
-        cible = urljoin(cible, str(location))
+        suivante = urljoin(cible, str(location))
+        if _doit_retirer_auth(cible, suivante):
+            entetes = options_courantes.get("headers")
+            if entetes:
+                options_courantes["headers"] = {
+                    cle: valeur for cle, valeur in entetes.items()
+                    if cle.lower() not in ("authorization", "proxy-authorization", "cookie")}
+        cible = suivante
     raise AdresseRefusee("trop de redirections")
 
 

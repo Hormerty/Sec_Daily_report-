@@ -169,7 +169,6 @@ def test_l_exemple_livre_est_utilisable_tel_quel():
     L'exemple portait une cle `_commentaire` que `valider_configuration` refusait (section
     inconnue) : le fichier que la documentation dit de copier ne chargeait pas.
     """
-    import json
     from pathlib import Path
 
     exemple = Path(__file__).resolve().parents[1] / "config.example.json"
@@ -1340,7 +1339,7 @@ def test_la_garde_anti_doublon_tient_quand_la_base_est_indisponible(monkeypatch,
     monkeypatch.setattr(veille, "validate_config",
                         lambda: ("utilisateur", "motdepasse", "destinataire"))
     monkeypatch.setattr(veille, "open_db", lambda: None)
-    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "create_session", object)
     monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
     monkeypatch.setattr(veille, "load_seen_links", lambda: [])
     monkeypatch.setattr(veille, "collect_cisa_kev",
@@ -1397,7 +1396,7 @@ def test_la_garde_bloque_quand_la_base_dit_le_jour(monkeypatch, tmp_path):
 
     monkeypatch.setattr(veille, "validate_config", lambda: ("u", "p", "destinataire"))
     monkeypatch.setattr(veille, "open_db", lambda: conn)
-    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "create_session", object)
     monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
     monkeypatch.setattr(veille, "load_seen_links", lambda: [])
     monkeypatch.setattr(veille, "collect_cisa_kev",
@@ -1426,7 +1425,7 @@ def test_la_garde_lit_le_marqueur_quand_la_base_porte_une_autre_date(monkeypatch
 
     monkeypatch.setattr(veille, "validate_config", lambda: ("u", "p", "destinataire"))
     monkeypatch.setattr(veille, "open_db", lambda: conn)
-    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "create_session", object)
     monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
     monkeypatch.setattr(veille, "load_seen_links", lambda: [])
     monkeypatch.setattr(veille, "collect_cisa_kev",
@@ -2676,9 +2675,15 @@ def test_ipv4_only_refuse_deux_appels_simultanes():
 
 def test_ipv4_only_rend_le_dns_et_le_verrou_meme_si_le_corps_echoue():
     avant = socket.getaddrinfo
-    with pytest.raises(ValueError):
+    # `try/except` explicite : l'analyse statique ne modelise pas `pytest.raises` comme un
+    # gestionnaire d'exception et signalait l'assertion suivante comme inatteignable.
+    exception_vue = False
+    try:
         with veille.ipv4_only():
             raise ValueError("panne")
+    except ValueError:
+        exception_vue = True
+    assert exception_vue
     assert socket.getaddrinfo is avant
 
     # Le verrou doit etre rendu : sans cela, un second collecteur echouerait pour toujours.
@@ -2816,7 +2821,7 @@ def _alerte_isolee(monkeypatch, article):
     """Neutralise collecte et enrichissement : seul le chemin de livraison reste a tester."""
     monkeypatch.setattr(veille, "validate_config", lambda smtp_requis=True: {})
     monkeypatch.setattr(veille, "load_alert_state", lambda: (["deja-vu"], True))
-    monkeypatch.setattr(veille, "create_session", lambda: object())
+    monkeypatch.setattr(veille, "create_session", object)
     monkeypatch.setattr(veille, "demarrer_budget", lambda: None)
     monkeypatch.setattr(veille, "sources_alerte", lambda: [])
     monkeypatch.setattr(veille, "fetch_mirage_stats", lambda session: {})

@@ -3372,6 +3372,8 @@ def test_le_rapport_et_l_alerte_portent_le_nom_du_produit():
 
 def test_discover_feed_ne_suit_pas_un_lien_interne():
     """Un flux tombe peut annoncer un lien absolu vers 127.0.0.1 ou le reseau interne."""
+    from urllib.parse import urlsplit
+
     appels: list[str] = []
 
     class Page:
@@ -3391,13 +3393,13 @@ def test_discover_feed_ne_suit_pas_un_lien_interne():
     class Session:
         def get(self, url, **k):
             appels.append(url)
-            if url.startswith("https://flux-mort.example"):
+            if urlsplit(url).hostname == "flux-mort.example":
                 return Page()
             raise OSError("appel interdit")
 
     veille.discover_feed(Session(), "https://flux-mort.example/rss.xml")
 
-    assert not any("127.0.0.1" in url for url in appels)
+    assert all(urlsplit(url).hostname != "127.0.0.1" for url in appels)
 
 
 def test_discover_feed_borne_le_nombre_de_candidats():

@@ -3541,3 +3541,63 @@ def test_get_publique_suit_une_redirection_publique(monkeypatch):
     assert reponse.status_code == 200
     assert vus == ["https://public.example/flux.xml",
                    "https://autre.example/flux.xml"]
+
+
+def _session_redirection(vus, cibles):
+    """Session factice qui rend les redirections de `cibles`, puis un 200."""
+    class Reponse:
+        def __init__(self, code, cible=""):
+            self.status_code = code
+            self.headers = {"Location": cible} if cible else {}
+
+        def close(self):
+            pass
+
+    class Session:
+        def get(self, url, **options):
+            vus.append((url, dict(options.get("headers") or {})))
+            if len(vus) <= len(cibles):
+                return Reponse(302, cibles[len(vus) - 1])
+            return Reponse(200)
+
+    return Session()
+
+
+def test_get_publique_retire_l_authentification_sur_un_autre_hote(monkeypatch):
+    vus: list[tuple[str, dict]] = []
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"93.184.216.34"})
+    session = _session_redirection(vus, ["https://autre.example/suite"])
+
+    veille._get_publique(
+        session, "https://public.example/x",
+        headers={"Authorization": "Bearer secret", "Cookie": "a=b",
+                 "Accept": "application/json"})
+
+    assert vus[0][1].get("Authorization") == "Bearer secret"
+    assert "Authorization" not in vus[1][1]
+    assert "Cookie" not in vus[1][1]
+    assert vus[1][1].get("Accept") == "application/json"
+
+
+def test_get_publique_retire_l_authentification_sur_baisse_https(monkeypatch):
+    vus: list[tuple[str, dict]] = []
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"93.184.216.34"})
+    session = _session_redirection(vus, ["http://public.example/suite"])
+
+    veille._get_publique(
+        session, "https://public.example/x",
+        headers={"Authorization": "Bearer secret"})
+
+    assert "Authorization" not in vus[1][1]
+
+
+def test_get_publique_suit_trois_redirections_publiques(monkeypatch):
+    vus: list[tuple[str, dict]] = []
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"93.184.216.34"})
+    session = _session_redirection(vus, [
+        "https://b.example/1", "https://c.example/2", "https://d.example/3"])
+
+    reponse = veille._get_publique(session, "https://a.example/0")
+
+    assert reponse.status_code == 200
+    assert len(vus) == 4

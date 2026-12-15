@@ -65,6 +65,10 @@ sys.modules["veille_under_test"] = v
 assert spec.loader is not None
 spec.loader.exec_module(v)
 
+# Les controles hors ligne ne resolvent pas de noms : le filtre SSRF doit rester testable
+# sans reseau. Les tests de resolution le remplacent explicitement.
+v._resoudre_adresses = lambda hote: {"93.184.216.34"}
+
 # --- CVE / score -------------------------------------------------------------
 assert v.extract_cves("CVE-2024-1234") == {"CVE-2024-1234"}
 assert v.extract_cves("CVE‑2024‑12345") == {"CVE-2024-12345"}
@@ -953,7 +957,7 @@ class _SessDecouv:
     def __init__(self, avec_flux=True):
         self.avec_flux = avec_flux
 
-    def get(self, url, timeout=None, headers=None, stream=None):
+    def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
         if url.rstrip("/") == "https://exemple.fr":
             return _RepDecouv(url, text='<link rel="alternate" type="application/rss+xml" '
                                         'href="/nouveau/feed.xml">')
@@ -1189,7 +1193,7 @@ class _RepSimule:
 
 
 class _SessSimule:
-    def get(self, url, timeout=None, headers=None, stream=None):
+    def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
         return _RepSimule()
 
 
@@ -1326,7 +1330,7 @@ class _SessFlux:
     def __init__(self):
         self.appels = []
 
-    def get(self, url, timeout=None, headers=None, stream=None):
+    def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
         heads = headers or {}
         self.appels.append(heads)
         # Seule la requete portant un User-Agent explicite reussit.

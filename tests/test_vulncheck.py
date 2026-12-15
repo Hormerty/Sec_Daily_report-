@@ -4,8 +4,12 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import struct
+import tracemalloc
 import zipfile
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 import veille
 
@@ -187,3 +191,72 @@ def test_le_detail_dit_la_date_d_ajout_au_kev(monkeypatch):
 
     assert erreur is None and len(articles) == 1
     assert "ajouté au KEV le" in articles[0].detail
+
+
+def test_une_compression_zip_non_bornee_est_refusee(monkeypatch):
+    """ZIP_BZIP2 et ZIP_LZMA sont decompresses sans longueur maximale par zipfile."""
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    for compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+        tampon = io.BytesIO()
+        with zipfile.ZipFile(tampon, "w", compression=compression) as paquet:
+            paquet.writestr(veille.VULNCHECK_FICHIER, json.dumps([]))
+        archive = tampon.getvalue()
+        meta = {"data": [{"url": "https://stockage.example/kev.zip",
+                          "sha256": hashlib.sha256(archive).hexdigest()}]}
+        articles, erreur = veille.collect_vulncheck_kev(
+            Session(meta, archive), datetime.now(timezone.utc) - timedelta(days=2))
+
+        assert articles == []
+        assert erreur and veille.SOURCE_VULNCHECK in erreur
+
+
+def test_le_plafond_de_decompression_tient_malgre_une_taille_falsifiee(monkeypatch):
+    """Le champ `file_size` du repertoire central est annonce par le serveur, pas prouve."""
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    charge = b"0" * (4 * 1024 * 1024)
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w", compression=zipfile.ZIP_DEFLATED) as paquet:
+        paquet.writestr(veille.VULNCHECK_FICHIER, charge)
+    brut = bytearray(tampon.getvalue())
+    pos = brut.rfind(b"PK\x01\x02")
+    struct.pack_into("<I", brut, pos + 24, 16)     # taille annoncee : 16 octets
+    archive = bytes(brut)
+    meta = {"data": [{"url": "https://stockage.example/kev.zip",
+                      "sha256": hashlib.sha256(archive).hexdigest()}]}
+    monkeypatch.setattr(veille, "TAILLE_MAX_CATALOGUE", 128 * 1024)
+
+    tracemalloc.start()
+    try:
+        articles, erreur = veille.collect_vulncheck_kev(
+            Session(meta, archive), datetime.now(timezone.utc) - timedelta(days=2))
+        _, pic = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert articles == []
+    assert erreur and veille.SOURCE_VULNCHECK in erreur
+    assert pic < 1024 * 1024
+
+
+@pytest.mark.parametrize("url", [
+    "http://stockage.example/kev.zip",
+    "https://127.0.0.1/kev.zip",
+    "https://10.0.0.7/kev.zip",
+    "https://169.254.169.254/latest/meta-data",
+])
+def test_une_url_de_backup_non_publique_est_refusee(monkeypatch, url):
+    monkeypatch.setenv("VULNCHECK_API_KEY", "jeton-de-test")
+    monkeypatch.setattr(veille, "KEV_VULNS", [])
+    archive = _archive([])
+    session = Session({"data": [{"url": url,
+                                 "sha256": hashlib.sha256(archive).hexdigest()}]},
+                      archive)
+
+    articles, erreur = veille.collect_vulncheck_kev(
+        session, datetime.now(timezone.utc) - timedelta(days=2))
+
+    assert articles == []
+    assert erreur and veille.SOURCE_VULNCHECK in erreur
+    assert len(session.appels) == 1, "aucune requete ne doit partir vers l'URL refusee"

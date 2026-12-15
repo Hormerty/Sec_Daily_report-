@@ -3049,13 +3049,18 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
             # follow_redirects déjà appliqué par requests : une page d'accueil déplacée chez un
             # autre domaine nous donne directement la bonne base de résolution.
             base = f"{urlsplit(page_url).scheme}://{urlsplit(page_url).netloc}"
+            # Une page compromise peut lister des milliers de liens : la decouverte garde
+            # le plafond que se fixait deja la seconde boucle (8 candidats lus dans la page).
             for m in re.finditer(
                     r'<link[^>]+type="application/(?:rss|atom)\+xml"[^>]+href="([^"]+)"',
                     texte, re.I):
+                if len(candidats) >= 8:
+                    break
                 candidats.append(urljoin(base, m.group(1)))
             for m in re.finditer(r'href="([^"]*(?:/feed|/rss|\.xml)[^"]*)"', texte, re.I):
-                if len(candidats) < 8:
-                    candidats.append(urljoin(base, m.group(1)))
+                if len(candidats) >= 8:
+                    break
+                candidats.append(urljoin(base, m.group(1)))
         except (AttributeError, ValueError):
             pass  # URL non analysable dans la page : le candidat est simplement omis
 
@@ -3063,7 +3068,7 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
 
     deja_vus = {url}
     for candidat in candidats:
-        if candidat in deja_vus:
+        if candidat in deja_vus or not _url_publique(candidat):
             continue
         deja_vus.add(candidat)
         try:
@@ -3191,6 +3196,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
     skipped = 0
     for entry in feed.entries:
         date = _entry_date(entry)
+        datee_a_l_arrivee = False
         if date is None:
             if not source.get("sans_date"):
                 continue
@@ -3198,6 +3204,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
             # jamais les lire. On les date à l'arrivée ; la déduplication par lien empêche de
             # republier les mêmes entrées, et ces flux tiennent en une dizaine d'éléments.
             date = datetime.now(timezone.utc)
+            datee_a_l_arrivee = True
         if date < since:
             continue
         # Un article sans lien n'a pas de page à ouvrir : ne pas utiliser l'URL du flux.
@@ -3207,7 +3214,7 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
         link = urljoin(source["url"], raw_link)
         if not link.startswith(("http://", "https://")):
             continue  # refuse javascript:, data:, etc. : le lien finit dans un href du mail
-        if not IGNORE_SEEN and link in seen:
+        if (datee_a_l_arrivee or not IGNORE_SEEN) and link in seen:
             continue
         titre = (entry.get("title") or "").strip()
         if not titre:
@@ -4102,8 +4109,11 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
         if not data or not isinstance(data[0], dict) or not data[0].get("url"):
             raise ValueError("reponse de backup sans url")
         entree = data[0]
+        url_backup = str(entree["url"]).strip()
+        if (urlsplit(url_backup).scheme != "https" or not _url_publique(url_backup)):
+            raise ValueError("url de backup non publique")
         # URL pre-signee : aucune en-tete d'autorisation sur cette requete.
-        reponse = session.get(entree["url"], timeout=TIMEOUT, stream=True)
+        reponse = session.get(url_backup, timeout=TIMEOUT, stream=True)
         _verifier(reponse)
         archive = _lire_borne_ferme(reponse, TAILLE_MAX_VULNCHECK)
         annonce = str(entree.get("sha256") or entree.get("checksum") or "").strip().lower()
@@ -4117,12 +4127,24 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
                 raise ValueError("zip sans JSON")
             # Le plafond borne le telechargement ; la taille decompressee est une autre
             # porte, et `getinfo` la donne avant de lire.
-            if paquet.getinfo(nom).file_size > TAILLE_MAX_CATALOGUE:
-                taille = paquet.getinfo(nom).file_size
+            info_zip = paquet.getinfo(nom)
+            # ZIP_BZIP2 et ZIP_LZMA sont decompresses sans longueur maximale par `zipfile` :
+            # on ne les accepte pas. Pour STORED et DEFLATED, `read(n)` transmet n au
+            # decompresseur, et la lecture reste bornee meme si `file_size` est falsifie.
+            if info_zip.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError("compression zip non supportee")
+            if info_zip.file_size > TAILLE_MAX_CATALOGUE:
+                taille = info_zip.file_size
                 log.warning("%s: catalogue decompresse trop volumineux (%d octets)",
                             SOURCE_VULNCHECK, taille)
                 raise ValueError(f"catalogue decompresse trop volumineux ({taille} octets)")
-            entrees = json.loads(paquet.read(nom))
+            with paquet.open(nom) as flux_zip:
+                brut_json = flux_zip.read(TAILLE_MAX_CATALOGUE + 1)
+            if len(brut_json) > TAILLE_MAX_CATALOGUE:
+                log.warning("%s: catalogue decompresse trop volumineux (plus de %d octets)",
+                            SOURCE_VULNCHECK, TAILLE_MAX_CATALOGUE)
+                raise ValueError("catalogue decompresse depasse le plafond")
+            entrees = json.loads(brut_json)
         if not isinstance(entrees, list):
             raise ValueError("catalogue illisible")
     except (requests.RequestException, ValueError, OSError, zipfile.BadZipFile) as exc:
@@ -5775,12 +5797,35 @@ def ecrire_copie_rapport(html_report: str, text_report: str,
     for extension, corps in ((".html", html_report), (".txt", text_report)):
         chemin = dossier / f"{nom}{extension}"
         try:
-            chemin.write_text(corps, encoding="utf-8")
+            _write_text_atomic(chemin, corps)
         except OSError as exc:
             log.warning("Copie du rapport non ecrite (%s) : %s", chemin, exc)
             continue
         ecrits.append(chemin)
     return ecrits
+
+
+def _write_text_atomic(chemin: Path, contenu: str) -> None:
+    """Ecrit un texte par un provisoire unique puis `os.replace`.
+
+    `Path.write_text` suit un lien symbolique et tronque sa cible : un `rapport.html`
+    remplace par un lien ecrivait hors du dossier de travail. Le renommage remplace le
+    lien lui-meme, jamais ce qu'il designe.
+    """
+    provisoire = ""
+    try:
+        fd, provisoire = tempfile.mkstemp(prefix=chemin.name + ".", suffix=".tmp",
+                                          dir=chemin.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as flux:
+            flux.write(contenu)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(provisoire, chemin)
+    except BaseException:
+        if provisoire:
+            with contextlib.suppress(OSError):
+                os.unlink(provisoire)
+        raise
 
 
 # --- Programme principal -----------------------------------------------------
@@ -6335,7 +6380,7 @@ def _main_sous_verrou() -> int:
 
         if PREVIEW:
             for extension, corps in ((".html", html_report), (".txt", text_report)):
-                Path(PREVIEW_OUT + extension).write_text(corps, encoding="utf-8")
+                _write_text_atomic(Path(PREVIEW_OUT + extension), corps)
             log.info("Preview: %s.html and %s.txt written, nothing sent, state untouched",
                      PREVIEW_OUT, PREVIEW_OUT)
             return 0
@@ -6446,6 +6491,32 @@ def _hote_valide(hote: str) -> bool:
     if len(hote.rstrip(".")) > 253:
         return False
     return HOTE_DNS.fullmatch(hote) is not None
+
+
+def _url_publique(cible: str) -> bool:
+    """Vrai si l'URL vise un hote public, jamais loopback, prive ou link-local.
+
+    Un flux qui tombe peut renvoyer des liens absolus vers le reseau interne ou
+    `169.254.169.254` : la decouverte de flux et le catalogue VulnCheck ne doivent pas les
+    suivre. Le nom est controle avant resolution : un nom public peut encore resoudre vers
+    une adresse privee, limite connue de ce filtre.
+    """
+    try:
+        morceaux = urlsplit(cible)
+    except ValueError:
+        return False
+    if morceaux.scheme not in ("http", "https"):
+        return False
+    hote = (morceaux.hostname or "").lower()
+    if not hote:
+        return False
+    if hote in ("localhost", "localhost.localdomain") or hote.endswith(
+            (".local", ".localhost", ".internal")):
+        return False
+    try:
+        return ipaddress.ip_address(hote).is_global
+    except ValueError:
+        return _hote_valide(hote)
 
 
 def _cible_utilisable(cible: dict) -> bool:

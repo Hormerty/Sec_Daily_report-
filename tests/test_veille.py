@@ -2104,7 +2104,7 @@ def test_un_echec_d_ecriture_de_la_copie_ne_leve_pas(tmp_path, monkeypatch):
     def refuse(*a, **k):
         raise OSError("disque plein")
 
-    monkeypatch.setattr(Path, "write_text", refuse)
+    monkeypatch.setattr(veille, "_write_text_atomic", refuse)
 
     assert veille.ecrire_copie_rapport("h", "t", tmp_path) == []
 
@@ -3365,3 +3365,109 @@ def test_le_rapport_et_l_alerte_portent_le_nom_du_produit():
     assert "SecDailyBrief" in texte
     assert "SecDailyBrief" in alerte[1]
     assert "SecDailyBrief" in alerte[2]
+
+
+# --- Audit du 15 decembre 2026 : decouverte de flux, entrees sans date, ecriture -------------
+
+
+def test_discover_feed_ne_suit_pas_un_lien_interne():
+    """Un flux tombe peut annoncer un lien absolu vers 127.0.0.1 ou le reseau interne."""
+    from urllib.parse import urlsplit
+
+    appels: list[str] = []
+
+    class Page:
+        ok = True
+        status_code = 200
+        url = "https://flux-mort.example/"
+        encoding = "utf-8"
+        headers: dict = {}
+
+        def iter_content(self, chunk_size=1):
+            yield (b'<link rel="alternate" type="application/rss+xml" '
+                   b'href="http://127.0.0.1:9191/interne.xml">')
+
+        def close(self):
+            pass
+
+    class Session:
+        def get(self, url, **k):
+            appels.append(url)
+            if urlsplit(url).hostname == "flux-mort.example":
+                return Page()
+            raise OSError("appel interdit")
+
+    veille.discover_feed(Session(), "https://flux-mort.example/rss.xml")
+
+    assert all(urlsplit(url).hostname != "127.0.0.1" for url in appels)
+
+
+def test_discover_feed_borne_le_nombre_de_candidats():
+    """Une page compromise ne doit pas faire partir des milliers de requetes."""
+    liens = "".join(
+        f'<link rel="alternate" type="application/rss+xml" '
+        f'href="https://public.example/feed{i}.xml">'
+        for i in range(100))
+    appels: list[str] = []
+
+    class Page:
+        ok = True
+        status_code = 200
+        url = "https://public.example/"
+        encoding = "utf-8"
+        headers: dict = {}
+
+        def iter_content(self, chunk_size=1):
+            yield liens.encode("utf-8")
+
+        def close(self):
+            pass
+
+    class Session:
+        def get(self, url, **k):
+            appels.append(url)
+            return Page()
+
+    assert veille.discover_feed(Session(), "https://public.example/rss.xml") is None
+
+    assert len(appels) <= 1 + 8 + len(veille.FEED_GUESS_PATHS)
+    assert not any("feed8.xml" in url for url in appels)
+
+
+def test_une_entree_sans_date_deja_vue_n_est_pas_republiee(monkeypatch):
+    """`IGNORE_SEEN=True` par defaut ne doit pas resservir chaque jour une entree datee
+    a l'arrivee."""
+    source = next(s for s in veille.RSS_SOURCES if s.get("sans_date"))
+    lien = "https://www.sk-cert.sk/varovanie-test/"
+
+    class FauxFlux:
+        url = source["url"]
+        headers = {"Content-Type": "application/rss+xml"}
+        donnees = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<rss version="2.0"><channel><title>SK</title>'
+            '<item><title>Kritická zraniteľnosť v systéme</title>'
+            f"<link>{lien}</link></item></channel></rss>"
+        ).encode("utf-8")
+
+    monkeypatch.setattr(veille, "fetch_feed", lambda *a, **k: FauxFlux())
+
+    articles, erreur = veille.collect_rss(
+        None, source, datetime.now(timezone.utc) - timedelta(hours=27), {lien})
+
+    assert erreur is None
+    assert articles == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="lien symbolique POSIX")
+def test_ecrire_copie_rapport_ne_suit_pas_un_lien_symbolique(tmp_path):
+    externe = tmp_path / "confidentiel.txt"
+    externe.write_text("intact", encoding="utf-8")
+    lien = tmp_path / "rapport.html"
+    lien.symlink_to(externe)
+
+    veille.ecrire_copie_rapport("<p>rapport</p>", "texte", dossier=tmp_path)
+
+    assert externe.read_text(encoding="utf-8") == "intact"
+    assert not lien.is_symlink()
+    assert lien.read_text(encoding="utf-8") == "<p>rapport</p>"

@@ -2975,14 +2975,16 @@ def fetch_feed(session: requests.Session, url: str, reader_only: bool = False,
     `plafond` est le plafond de lecture de cette source ; None garde `TAILLE_MAX_REPONSE`.
     """
     if reader_only:
-        response = session.get(url, timeout=TIMEOUT, stream=True,
-                               headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
+        response = _get_publique(
+            session, url, timeout=TIMEOUT, stream=True,
+            headers={"Accept": _FEED_ACCEPT, "User-Agent": FEED_READER_UA})
         _verifier(response)
         return CorpsLu(str(getattr(response, "url", "") or ""),
                        _corps_borne(response, plafond))
 
     def _essai(entetes):
-        reponse = session.get(url, timeout=TIMEOUT, stream=True, headers=entetes)
+        reponse = _get_publique(session, url, timeout=TIMEOUT, stream=True,
+                                headers=entetes)
         _verifier(reponse)
         return CorpsLu(str(getattr(reponse, "url", "") or ""),
                        _corps_borne(reponse, plafond))
@@ -3032,8 +3034,8 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
     for entetes in ({"Accept": "text/html,*/*;q=0.8"},
                     {"Accept": "text/html,*/*;q=0.8", "User-Agent": FEED_READER_UA}):
         try:
-            reponse_page = session.get(base + "/", timeout=15, headers=entetes,
-                                       stream=True)
+            reponse_page = _get_publique(session, base + "/", timeout=15,
+                                         headers=entetes, stream=True)
             if reponse_page.ok:
                 page_url = str(getattr(reponse_page, "url", "") or base + "/")
                 # `requests` decode `.text` avec l'encodage annonce : on garde le meme choix.
@@ -3156,7 +3158,12 @@ def collect_rss(session: requests.Session, source: dict, since: datetime,
         response = fetch_feed(session, source["url"], plafond=plafond)
     except (requests.RequestException, ValueError) as exc:
         log.warning("%s: %s", source["name"], exc)
-        raison = "flux trop volumineux" if isinstance(exc, ValueError) else _raison_courte(exc)
+        if isinstance(exc, AdresseRefusee):
+            raison = "adresse non publique"
+        elif isinstance(exc, ValueError):
+            raison = "flux trop volumineux"
+        else:
+            raison = _raison_courte(exc)
         return [], f"{source['name']}: {raison}"
 
     deplace = _redirect_target(source, response)
@@ -4100,9 +4107,10 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
     if not jeton:
         return [], None
     try:
-        reponse = session.get(VULNCHECK_URL, timeout=TIMEOUT, stream=True,
-                              headers={"Accept": "application/json",
-                                       "Authorization": f"Bearer {jeton}"})
+        reponse = _get_publique(
+            session, VULNCHECK_URL, timeout=TIMEOUT, stream=True,
+            headers={"Accept": "application/json",
+                     "Authorization": f"Bearer {jeton}"})
         _verifier(reponse)
         meta = json.loads(_lire_borne_ferme(reponse))
         data = meta.get("data") if isinstance(meta, dict) else None
@@ -4110,10 +4118,10 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
             raise ValueError("reponse de backup sans url")
         entree = data[0]
         url_backup = str(entree["url"]).strip()
-        if (urlsplit(url_backup).scheme != "https" or not _url_publique(url_backup)):
-            raise ValueError("url de backup non publique")
+        if urlsplit(url_backup).scheme != "https":
+            raise AdresseRefusee("url de backup non https")
         # URL pre-signee : aucune en-tete d'autorisation sur cette requete.
-        reponse = session.get(url_backup, timeout=TIMEOUT, stream=True)
+        reponse = _get_publique(session, url_backup, timeout=TIMEOUT, stream=True)
         _verifier(reponse)
         archive = _lire_borne_ferme(reponse, TAILLE_MAX_VULNCHECK)
         annonce = str(entree.get("sha256") or entree.get("checksum") or "").strip().lower()
@@ -6493,30 +6501,88 @@ def _hote_valide(hote: str) -> bool:
     return HOTE_DNS.fullmatch(hote) is not None
 
 
-def _url_publique(cible: str) -> bool:
-    """Vrai si l'URL vise un hote public, jamais loopback, prive ou link-local.
+def _resoudre_adresses(hote: str) -> set[str]:
+    """Adresses IP du nom, ou ensemble vide si la resolution echoue."""
+    try:
+        infos = socket.getaddrinfo(hote, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return set()
+    adresses: set[str] = set()
+    for info in infos:
+        adresse = str(info[4][0]).split("%", 1)[0]
+        adresses.add(adresse)
+    return adresses
 
-    Un flux qui tombe peut renvoyer des liens absolus vers le reseau interne ou
-    `169.254.169.254` : la decouverte de flux et le catalogue VulnCheck ne doivent pas les
-    suivre. Le nom est controle avant resolution : un nom public peut encore resoudre vers
-    une adresse privee, limite connue de ce filtre.
-    """
+
+def _ip_litterale(hote: str):
+    """Adresse IP d'un litteral, y compris `2130706433`, `127.1` ou `0x7f000001`."""
+    try:
+        return ipaddress.ip_address(hote)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(hote))
+    except OSError:
+        return None
+
+
+class AdresseRefusee(ValueError):
+    """Une adresse ou une redirection vers un hote non public a ete refusee."""
+
+
+def _hote_public(hote: str) -> bool:
+    """Vrai si l'hote est public, apres resolution de toutes ses adresses."""
+    hote = hote.rstrip(".").lower()
+    if not hote or hote in ("localhost", "localhost.localdomain") or hote.endswith(
+            (".local", ".localhost", ".internal")):
+        return False
+    if not _hote_valide(hote):
+        return False
+    adresse = _ip_litterale(hote)
+    if adresse is not None:
+        return adresse.is_global
+    adresses = _resoudre_adresses(hote)
+    if not adresses:
+        return False
+    for texte in adresses:
+        try:
+            if not ipaddress.ip_address(texte).is_global:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _url_publique(cible: str) -> bool:
+    """Vrai si l'URL vise un hote public, verifie par resolution DNS."""
     try:
         morceaux = urlsplit(cible)
     except ValueError:
         return False
     if morceaux.scheme not in ("http", "https"):
         return False
-    hote = (morceaux.hostname or "").lower()
-    if not hote:
-        return False
-    if hote in ("localhost", "localhost.localdomain") or hote.endswith(
-            (".local", ".localhost", ".internal")):
-        return False
-    try:
-        return ipaddress.ip_address(hote).is_global
-    except ValueError:
-        return _hote_valide(hote)
+    return _hote_public(morceaux.hostname or "")
+
+
+def _get_publique(session, url: str, **options):
+    """GET qui ne suit une redirection que si sa cible reste publique."""
+    cible = url
+    for _ in range(6):
+        if not _url_publique(cible):
+            raise AdresseRefusee(f"hote non public : {cible}")
+        reponse = session.get(cible, allow_redirects=False, **options)
+        code = int(getattr(reponse, "status_code", 0) or 0)
+        if code not in (301, 302, 303, 307, 308):
+            return reponse
+        location = (getattr(reponse, "headers", None) or {}).get("Location")
+        if not location:
+            return reponse
+        fermer = getattr(reponse, "close", None)
+        if callable(fermer):
+            with contextlib.suppress(OSError):
+                fermer()
+        cible = urljoin(cible, str(location))
+    raise AdresseRefusee("trop de redirections")
 
 
 def _cible_utilisable(cible: dict) -> bool:

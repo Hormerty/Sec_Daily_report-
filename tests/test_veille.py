@@ -1440,7 +1440,7 @@ def test_fetch_feed_demande_une_reponse_non_compressee(monkeypatch):
     appels = []
 
     class Session:
-        def get(self, url, timeout=None, headers=None, stream=None):
+        def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
             appels.append(dict(headers or {}))
             if len(appels) < 3:
                 raise veille.requests.ConnectionError("Remote end closed connection")
@@ -1481,7 +1481,7 @@ def test_fetch_feed_ne_replie_pas_sur_un_429():
             return None
 
     class Session:
-        def get(self, url, timeout=None, headers=None, stream=None):
+        def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
             appels.append(dict(headers or {}))
             return Reponse()
 
@@ -1522,7 +1522,7 @@ def test_une_reponse_en_erreur_est_fermee():
         def __init__(self):
             self.appels = 0
 
-        def get(self, url, timeout=None, headers=None, stream=None):
+        def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
             self.appels += 1
             return Reponse(403 if self.appels == 1 else 200)
 
@@ -2716,7 +2716,7 @@ def test_discover_feed_refuse_une_page_trop_volumineuse(monkeypatch):
     monkeypatch.setattr(veille, "TAILLE_MAX_REPONSE", 16)
 
     class Session:
-        def get(self, url, timeout=None, headers=None, stream=None):
+        def get(self, url, timeout=None, headers=None, stream=None, **kwargs):
             return _ReponseRedirigee(200, b"y" * 64)
 
     assert veille.discover_feed(Session(), "https://exemple.example/flux.xml") is None
@@ -3471,3 +3471,73 @@ def test_ecrire_copie_rapport_ne_suit_pas_un_lien_symbolique(tmp_path):
     assert externe.read_text(encoding="utf-8") == "intact"
     assert not lien.is_symlink()
     assert lien.read_text(encoding="utf-8") == "<p>rapport</p>"
+
+
+def test_url_publique_refuse_les_formes_de_loopback():
+    """M-2 (revue) : point final, decimal, hexadecimal et 127.1 designent la boucle locale."""
+    for url in (
+        "http://localhost.:9191/a",
+        "http://127.0.0.1./a",
+        "http://2130706433:9191/a",
+        "http://0x7f000001/a",
+        "http://127.1/a",
+    ):
+        assert not veille._url_publique(url), url
+
+
+def test_url_publique_refuse_un_nom_qui_resout_en_prive(monkeypatch):
+    """M-2 (revue) : un nom public peut resoudre vers 127.0.0.1."""
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"127.0.0.1"})
+    assert not veille._url_publique("http://public.example/x")
+
+
+def test_fetch_feed_ne_suit_pas_une_redirection_interne(monkeypatch):
+    """M-2 (revue) : une reponse publique ne peut pas rediriger vers le reseau interne."""
+    appels: list[tuple[str, dict]] = []
+
+    class Reponse:
+        status_code = 302
+        headers = {"Location": "http://127.0.0.1:9191/interne.xml"}
+
+        def close(self):
+            pass
+
+    class Session:
+        def get(self, url, **options):
+            appels.append((url, options))
+            return Reponse()
+
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"93.184.216.34"})
+
+    with pytest.raises(veille.AdresseRefusee):
+        veille.fetch_feed(Session(), "https://public.example/feed")
+
+    assert len(appels) == 1
+    assert appels[0][1]["allow_redirects"] is False
+
+
+def test_get_publique_suit_une_redirection_publique(monkeypatch):
+    """Une redirection legitime reste suivie, avec la cible verifiee."""
+    vus: list[str] = []
+
+    class Reponse:
+        def __init__(self, code, cible=""):
+            self.status_code = code
+            self.headers = {"Location": cible} if cible else {}
+
+        def close(self):
+            pass
+
+    class Session:
+        def get(self, url, **options):
+            vus.append(url)
+            if len(vus) == 1:
+                return Reponse(302, "https://autre.example/flux.xml")
+            return Reponse(200)
+
+    monkeypatch.setattr(veille, "_resoudre_adresses", lambda hote: {"93.184.216.34"})
+    reponse = veille._get_publique(Session(), "https://public.example/flux.xml")
+
+    assert reponse.status_code == 200
+    assert vus == ["https://public.example/flux.xml",
+                   "https://autre.example/flux.xml"]

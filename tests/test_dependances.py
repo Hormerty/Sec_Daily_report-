@@ -63,3 +63,37 @@ def test_les_workflows_installent_par_empreintes():
         texte = (WORKFLOWS / nom).read_text(encoding="utf-8")
         assert f"--require-hashes -r {verrou}" in texte, nom
         assert "pip install -r requirements.txt" not in texte, nom
+        # C-2 (audit passe 3) : une seule ligne `pip install` sans empreinte suffisait a
+        # rouvrir la porte, meme si une autre ligne du meme fichier etait verrouillee.
+        for ligne in texte.splitlines():
+            if "pip install" in ligne:
+                assert "--require-hashes" in ligne, f"{nom} : {ligne.strip()}"
+
+
+def test_le_job_de_production_n_installe_pas_les_dependances_de_developpement():
+    """m-4 (audit passe 3) : pas de requirements-dev dans le job qui envoie le rapport."""
+    production = (WORKFLOWS / "main.yml").read_text(encoding="utf-8")
+    assert "requirements-dev.lock" not in production
+    assert "requirements-ci.lock" in production
+    for nom in ("main.yml", "alerte.yml", "verifier.yml", "codeql.yml"):
+        texte = (WORKFLOWS / nom).read_text(encoding="utf-8")
+        for ligne in texte.splitlines():
+            if "pip install" in ligne:
+                assert "--only-binary :all:" in ligne, f"{nom} : {ligne.strip()}"
+
+
+def test_codeql_utilise_le_python_epingle_du_depot():
+    """C-2 : le job CodeQL n'utilise plus le Python et le pip implicitement fournis."""
+    codeql = (WORKFLOWS / "codeql.yml").read_text(encoding="utf-8")
+    assert "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0" in codeql
+    assert 'python-version: "3.12"' in codeql
+    assert "--upgrade pip" not in codeql
+
+
+def test_les_commandes_pip_a_deux_points_sont_citees_dans_le_yaml():
+    """Une option a deux-points non citee dans un `run:` scalaire casse le workflow."""
+    for chemin in sorted(WORKFLOWS.glob("*.yml")):
+        for ligne in chemin.read_text(encoding="utf-8").splitlines():
+            nue = ligne.strip()
+            if nue.startswith("run:") and "pip install" in nue and ":" in nue.split("pip install", 1)[1]:
+                assert nue.startswith('run: "') and nue.endswith('"'), f"{chemin.name}: {nue}"

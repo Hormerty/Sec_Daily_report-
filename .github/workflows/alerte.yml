@@ -41,7 +41,7 @@ jobs:
 
       - name: Dépendances
         # Verrou a empreintes : le job detient EMAIL_PASSWORD et GITHUB_TOKEN (S-23).
-        run: pip install --require-hashes -r requirements-ci.lock
+        run: "pip install --require-hashes -r requirements-ci.lock --only-binary :all:"
 
       - name: "Restaurer l'état (branche data)"
         id: restaurer

@@ -38,7 +38,7 @@ jobs:
           cache-dependency-path: requirements-dev.lock
 
       - name: Dépendances
-        run: pip install --require-hashes -r requirements-dev.lock
+        run: "pip install --require-hashes -r requirements-dev.lock --only-binary :all:"
 
       # Bloquants ici, contrairement aux workflows de veille : c'est tout l'intérêt de la chose.
       - name: Contrôles hors ligne

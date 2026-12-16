@@ -2592,6 +2592,24 @@ def test_les_articles_des_rubriques_comptent_comme_affiches():
     assert "https://example.com/1" not in liens
 
 
+def test_un_article_coupe_par_le_plafond_n_est_pas_compte_comme_affiche():
+    """A15-M4 : `top_priorities(groups)` incluait un article que le rendu ne montre pas."""
+    articles = []
+    for i in range(3):
+        article = _article(source="Alertes", link=f"https://example.com/{i}")
+        article.score = 50 - i
+        articles.append(article)
+    groupes = {"Alertes": articles}
+
+    liens = veille.liens_affiches(groupes, email_limit=2)
+    html = veille.render_html(groupes, [], max_articles=2)
+    texte = veille.render_text(groupes, [], max_articles=2)
+
+    assert "https://example.com/2" not in liens
+    assert "exemple.com/2" not in html
+    assert "exemple.com/2" not in texte
+
+
 # --- Revue de decembre : cles API, redirections et lectures bornees -------------------------
 
 

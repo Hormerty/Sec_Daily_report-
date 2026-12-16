@@ -88,3 +88,12 @@ def test_codeql_utilise_le_python_epingle_du_depot():
     assert "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0" in codeql
     assert 'python-version: "3.12"' in codeql
     assert "--upgrade pip" not in codeql
+
+
+def test_les_workflows_sont_un_yaml_valide():
+    """Une option a deux-points non citee dans un `run:` scalaire casse le workflow."""
+    import yaml
+
+    for chemin in sorted(WORKFLOWS.glob("*.yml")):
+        donnees = yaml.safe_load(chemin.read_text(encoding="utf-8"))
+        assert isinstance(donnees, dict), chemin.name

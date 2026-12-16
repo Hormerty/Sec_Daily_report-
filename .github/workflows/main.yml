@@ -49,7 +49,7 @@ jobs:
       - name: Dépendances
         # Verrou a empreintes : le job detient EMAIL_PASSWORD, GITHUB_TOKEN (contents:
         # write) et parse des flux non fiables (S-23).
-        run: pip install --require-hashes -r requirements-ci.lock --only-binary :all:
+        run: "pip install --require-hashes -r requirements-ci.lock --only-binary :all:"
 
       # Contrôles hors ligne du code : aucune dépendance, aucun réseau (stubs feedparser/requests).
       # continue-on-error : un contrôle rouge ne doit jamais empêcher l'envoi du rapport.

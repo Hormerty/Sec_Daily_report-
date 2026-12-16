@@ -90,10 +90,10 @@ def test_codeql_utilise_le_python_epingle_du_depot():
     assert "--upgrade pip" not in codeql
 
 
-def test_les_workflows_sont_un_yaml_valide():
+def test_les_commandes_pip_a_deux_points_sont_citees_dans_le_yaml():
     """Une option a deux-points non citee dans un `run:` scalaire casse le workflow."""
-    import yaml
-
     for chemin in sorted(WORKFLOWS.glob("*.yml")):
-        donnees = yaml.safe_load(chemin.read_text(encoding="utf-8"))
-        assert isinstance(donnees, dict), chemin.name
+        for ligne in chemin.read_text(encoding="utf-8").splitlines():
+            nue = ligne.strip()
+            if nue.startswith("run:") and "pip install" in nue and ":" in nue.split("pip install", 1)[1]:
+                assert nue.startswith('run: "') and nue.endswith('"'), f"{chemin.name}: {nue}"

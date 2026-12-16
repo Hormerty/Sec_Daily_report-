@@ -5238,9 +5238,10 @@ def liens_affiches(groups: dict[str, list[Article]], email_limit: int) -> set[st
     affiches = {source: list(items)
                 for source, items in limit_for_email(groups, email_limit).items()}
     inject_section_articles(groups, affiches)
-    liens = {a.link for items in affiches.values() for a in items}
-    liens |= {a.link for a in top_priorities(groups)}
-    return liens
+    # A15-M4 : les rendus calculent `top_priorities(displayed)` sur les articles retenus,
+    # pas sur `groups` entier. Un article coupe par le plafond mais retenu ici etait marque
+    # vu sans avoir ete envoye : il ne revenait plus.
+    return {a.link for items in affiches.values() for a in items}
 
 
 def _etiquette_langue(titre: str) -> str:

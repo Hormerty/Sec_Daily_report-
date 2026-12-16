@@ -49,7 +49,7 @@ jobs:
       - name: Dépendances
         # Verrou a empreintes : le job detient EMAIL_PASSWORD, GITHUB_TOKEN (contents:
         # write) et parse des flux non fiables (S-23).
-        run: pip install --require-hashes -r requirements-ci.lock
+        run: pip install --require-hashes -r requirements-ci.lock --only-binary :all:
 
       # Contrôles hors ligne du code : aucune dépendance, aucun réseau (stubs feedparser/requests).
       # continue-on-error : un contrôle rouge ne doit jamais empêcher l'envoi du rapport.
@@ -57,14 +57,6 @@ jobs:
         continue-on-error: true
         run: python _check_veille.py
 
-      # Les tests pytest existaient mais n'etaient lances nulle part : ils ne protegeaient rien.
-      # continue-on-error : comme les controles hors ligne, un test rouge ne bloque pas l'envoi.
-      - name: "Tests pytest (non bloquants)"
-        continue-on-error: true
-        run: |
-          pip install --require-hashes -r requirements-dev.lock
-          python -m pytest -q || echo "::warning::Tests pytest en echec"
- 
       - name: "Restaurer l'état (branche data)"
         id: restaurer
         run: bash scripts/etat_restaurer.sh

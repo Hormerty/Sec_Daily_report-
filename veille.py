@@ -2166,12 +2166,12 @@ def _write_json_atomic(path: str | Path, data) -> bool:
             f.flush()
             os.fsync(f.fileno())
         os.replace(provisoire, cible)
+        provisoire = ""
         if os.name == "posix":
-            try:
+            # Un systeme de fichiers qui refuse le fsync d'un dossier (CIFS, FUSE, 9p) ne
+            # doit pas transformer un remplacement deja effectue en echec.
+            with contextlib.suppress(OSError):
                 d = os.open(cible.parent, os.O_RDONLY)
-            except OSError:
-                d = None
-            if d is not None:
                 try:
                     os.fsync(d)
                 finally:
@@ -3070,7 +3070,8 @@ def discover_feed(session: requests.Session, url: str) -> str | None:
 
     deja_vus = {url}
     for candidat in candidats:
-        if candidat in deja_vus or not _url_publique(candidat):
+        if candidat in deja_vus or not _url_publique(
+                candidat, proxy_autorise=_proxy_actif(session, candidat)):
             continue
         deja_vus.add(candidat)
         try:
@@ -4108,7 +4109,7 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
         return [], None
     try:
         reponse = _get_publique(
-            session, VULNCHECK_URL, timeout=TIMEOUT, stream=True,
+            session, VULNCHECK_URL, timeout=TIMEOUT, stream=True, https_seulement=True,
             headers={"Accept": "application/json",
                      "Authorization": f"Bearer {jeton}"})
         _verifier(reponse)
@@ -4121,7 +4122,8 @@ def collect_vulncheck_kev(session: requests.Session, since: datetime):
         if urlsplit(url_backup).scheme != "https":
             raise AdresseRefusee("url de backup non https")
         # URL pre-signee : aucune en-tete d'autorisation sur cette requete.
-        reponse = _get_publique(session, url_backup, timeout=TIMEOUT, stream=True)
+        reponse = _get_publique(session, url_backup, timeout=TIMEOUT, stream=True,
+                                https_seulement=True)
         _verifier(reponse)
         archive = _lire_borne_ferme(reponse, TAILLE_MAX_VULNCHECK)
         annonce = str(entree.get("sha256") or entree.get("checksum") or "").strip().lower()
@@ -6124,7 +6126,8 @@ def verrou_etat(nom: str = ".moteur.verrou"):
     """
     fichier = None
     try:
-        fichier = open(nom, "a+b")
+        fichier = open(nom, "a+b", opener=lambda chemin, drapeaux: os.open(
+            chemin, drapeaux | getattr(os, "O_NOFOLLOW", 0), 0o600))
         # Windows refuse de verrouiller un octet qui n'existe pas : le verrou a besoin d'un
         # fichier non vide, meme d'un seul octet.
         fichier.seek(0, os.SEEK_END)
@@ -6531,30 +6534,79 @@ class AdresseRefusee(ValueError):
     """Une adresse ou une redirection vers un hote non public a ete refusee."""
 
 
-def _hote_public(hote: str) -> bool:
-    """Vrai si l'hote est public, apres resolution de toutes ses adresses."""
+_IPV6_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV6_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+_IPV6_COMPATIBLE = ipaddress.IPv6Network("::/96")
+_EPINGLES_DNS = threading.local()
+
+
+def _ip_publique(adresse) -> bool:
+    """Vrai si l'adresse est publique, y compris apres un prefixe IPv6 de transition.
+
+    Python 3.11/3.12 declarait globales des adresses NAT64 qui portent une IPv4 privee
+    (64:ff9b::169.254.169.254) ou des IPv4-compatibles ::/96. On regarde l'IPv4 portee.
+    """
+    if isinstance(adresse, ipaddress.IPv6Address):
+        if adresse.ipv4_mapped is not None:
+            return _ip_publique(adresse.ipv4_mapped)
+        if adresse.sixtofour is not None:
+            return _ip_publique(adresse.sixtofour)
+        if adresse.teredo is not None:
+            return all(_ip_publique(membre) for membre in adresse.teredo)
+        if adresse in _IPV6_NAT64:
+            return _ip_publique(ipaddress.IPv4Address(int(adresse) & 0xFFFFFFFF))
+        if adresse in _IPV6_NAT64_LOCAL or adresse in _IPV6_COMPATIBLE:
+            return False
+    return adresse.is_global and not adresse.is_multicast
+
+
+def _proxy_actif(session, url: str) -> bool:
+    """Vrai si requests choisirait un proxy (session ou environnement) pour cette URL."""
+    try:
+        from requests.utils import get_environ_proxies, select_proxy
+    except ImportError:
+        # Stubs hors ligne de _check_veille.py : pas de couche proxy a interroger.
+        return False
+
+    proxies: dict = {}
+    if getattr(session, "trust_env", False):
+        proxies.update(get_environ_proxies(url))
+    proxies.update(getattr(session, "proxies", None) or {})
+    return bool(select_proxy(url, proxies))
+
+
+def _adresses_publiques(hote: str, *, proxy_autorise: bool = False
+                        ) -> tuple[bool, tuple[str, ...]]:
+    """(hote public, adresses validees). Vide est permis derriere un proxy actif."""
     hote = hote.rstrip(".").lower()
     if not hote or hote in ("localhost", "localhost.localdomain") or hote.endswith(
             (".local", ".localhost", ".internal")):
-        return False
+        return False, ()
     if not _hote_valide(hote):
-        return False
+        return False, ()
     adresse = _ip_litterale(hote)
     if adresse is not None:
-        return adresse.is_global
+        if not _ip_publique(adresse):
+            return False, ()
+        return True, (str(adresse),)
     adresses = _resoudre_adresses(hote)
     if not adresses:
-        return False
+        return (True, ()) if proxy_autorise else (False, ())
     for texte in adresses:
         try:
-            if not ipaddress.ip_address(texte).is_global:
-                return False
+            if not _ip_publique(ipaddress.ip_address(texte)):
+                return False, ()
         except ValueError:
-            return False
-    return True
+            return False, ()
+    return True, tuple(sorted(adresses))
 
 
-def _url_publique(cible: str) -> bool:
+def _hote_public(hote: str, *, proxy_autorise: bool = False) -> bool:
+    """Vrai si l'hote est public, apres resolution de toutes ses adresses."""
+    return _adresses_publiques(hote, proxy_autorise=proxy_autorise)[0]
+
+
+def _url_publique(cible: str, *, proxy_autorise: bool = False) -> bool:
     """Vrai si l'URL vise un hote public, verifie par resolution DNS."""
     try:
         morceaux = urlsplit(cible)
@@ -6562,7 +6614,48 @@ def _url_publique(cible: str) -> bool:
         return False
     if morceaux.scheme not in ("http", "https"):
         return False
-    return _hote_public(morceaux.hostname or "")
+    return _hote_public(morceaux.hostname or "", proxy_autorise=proxy_autorise)
+
+
+def _installer_epingle_dns() -> None:
+    """Enveloppe urllib3.create_connection pour utiliser l'IP deja validee du fil."""
+    from urllib3.util import connection as _connexion
+
+    if getattr(_connexion.create_connection, "_sdb_epingle", False):
+        return
+    original = _connexion.create_connection
+
+    def avec_epingle(address, *args, **kwargs):
+        epingle = getattr(_EPINGLES_DNS, "courant", None)
+        if epingle is not None:
+            hote, adresses = epingle
+            if str(address[0]).rstrip(".").lower() == hote and adresses:
+                derniere = None
+                for adresse in adresses:
+                    try:
+                        return original((adresse, address[1]), *args, **kwargs)
+                    except OSError as exc:
+                        derniere = exc
+                if derniere is not None:
+                    raise derniere
+        return original(address, *args, **kwargs)
+
+    avec_epingle._sdb_epingle = True
+    _connexion.create_connection = avec_epingle
+
+
+@contextlib.contextmanager
+def _epingle_dns(hote: str, adresses: tuple[str, ...]):
+    precedent = getattr(_EPINGLES_DNS, "courant", None)
+    _EPINGLES_DNS.courant = (hote.rstrip(".").lower(), adresses)
+    try:
+        yield
+    finally:
+        if precedent is None:
+            with contextlib.suppress(AttributeError):
+                del _EPINGLES_DNS.courant
+        else:
+            _EPINGLES_DNS.courant = precedent
 
 
 MAX_REDIRECTIONS = 30   # valeur par defaut de requests, conservee pour les flux legitimes
@@ -6585,14 +6678,32 @@ def _doit_retirer_auth(ancienne: str, nouvelle: str) -> bool:
         return True
 
 
-def _get_publique(session, url: str, **options):
-    """GET qui ne suit une redirection que si sa cible reste publique."""
+def _get_publique(session, url: str, *, https_seulement: bool = False, **options):
+    """GET qui ne suit une redirection que si sa cible reste publique.
+
+    La resolution validee est epinglee dans urllib3 pour que la connexion ne refasse pas
+    une seconde resolution DNS (rebinding). Derriere un proxy, le nom est resolu par lui.
+    """
     cible = url
     options_courantes = dict(options)
     for _ in range(MAX_REDIRECTIONS + 1):
-        if not _url_publique(cible):
+        try:
+            morceaux = urlsplit(cible)
+        except ValueError as exc:
+            raise AdresseRefusee(f"URL invalide : {cible}") from exc
+        if https_seulement and morceaux.scheme.lower() != "https":
+            raise AdresseRefusee(f"https requis : {cible}")
+        proxy = _proxy_actif(session, cible)
+        publique, adresses = _adresses_publiques(
+            morceaux.hostname or "", proxy_autorise=bool(proxy))
+        if not publique:
             raise AdresseRefusee(f"hote non public : {cible}")
-        reponse = session.get(cible, allow_redirects=False, **options_courantes)
+        epingle = contextlib.nullcontext()
+        if not proxy and adresses and isinstance(session, requests.Session):
+            _installer_epingle_dns()
+            epingle = _epingle_dns(morceaux.hostname or "", adresses)
+        with epingle:
+            reponse = session.get(cible, allow_redirects=False, **options_courantes)
         code = int(getattr(reponse, "status_code", 0) or 0)
         if code not in (301, 302, 303, 307, 308):
             return reponse

@@ -78,7 +78,7 @@ jobs:
           # (choix d'origine du script). "0" = seulement les nouveautés depuis le dernier mail.
           IGNORER_DEJA_VUS: "1"
           MAX_EMAIL_ARTICLES: "1000"
-          MAX_EMAIL_BYTES: "0"          # 0 = pas de réduction : Gmail tronque l'affichage seul
+          MAX_EMAIL_BYTES: "8000000"    # plafond de 8 Mo du rapport, au-dessus du plus gros mesuré
           # Créneaux de secours : sans ce forçage, un run qui suit un envoi réussi ne fait rien.
           FORCE_VEILLE: ${{ inputs.forcer || '0' }}
         run: python veille.py

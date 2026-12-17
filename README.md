@@ -175,7 +175,7 @@ All values are environment variables, all optional:
 | `WINDOW_HOURS` | `27` | Look-back window; 24 h plus margin for schedule drift |
 | `MAX_PER_SOURCE` | `30` | Items kept per source, highest score first |
 | `MAX_EMAIL_ARTICLES` | `1000` | Hard cap on a single e-mail |
-| `MAX_EMAIL_BYTES` | `0` | Size cap; `0` means no cap |
+| `MAX_EMAIL_BYTES` | `8000000` | Byte cap on the rendered report (`0` disables it); above the cap after reduction, no e-mail is sent and the run exits non-zero |
 | `CORROBORATION_MIN` | `3` | Sources needed to corroborate a CVE |
 | `MAX_CVSS` | `30` / `10` | CVSS lookups per run, depending on `NVD_API_KEY` |
 | `ALERT_THRESHOLD` | `14` | Score that triggers an immediate alert |

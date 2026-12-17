@@ -118,10 +118,10 @@ MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/cves-7d.csv"
 CIRCL_URL = "https://vulnerability.circl.lu/api/sighting/"
 
 MAX_EMAIL_ARTICLES = _env_int("MAX_EMAIL_ARTICLES", 1000, 20, "MAX_ARTICLES_EMAIL")
-# 0 = aucun plafond de taille : le message part complet et Gmail en tronque seulement l'affichage
-# (~102 Ko), la suite restant accessible via « Afficher tout le message ». Une valeur > 0 réactive
-# la réduction automatique du nombre d'articles.
-MAX_EMAIL_BYTES = _env_int("MAX_EMAIL_BYTES", 0, 0)
+# Plafond par défaut du rapport rendu (HTML + texte, avant encodage). Le plus gros rapport mesuré
+# le 17 décembre 2026 faisait 468 700 octets bruts (641 986 octets une fois encodé en courriel) :
+# 8 Mo laissent plus de dix-sept fois la marge observée. 0 désactive explicitement le plafond.
+MAX_EMAIL_BYTES = _env_int("MAX_EMAIL_BYTES", 8_000_000, 0)
 # base64 = universel (tout serveur SMTP) ; 8bit = ~26 % plus léger mais suppose 8BITMIME (Gmail OK).
 EMAIL_ENCODING = _env_str("EMAIL_ENCODING", "base64").lower()
 
@@ -6214,6 +6214,53 @@ def collecter_apis(session: requests.Session, since: datetime,
     return resultats
 
 
+def _rapport_email_trop_lourd(html_size: int, text_size: int, *,
+                              plafond: int | None = None) -> bool:
+    """Vrai si le rapport dépasse le plafond d'octets actif ; zéro le désactive."""
+    budget = MAX_EMAIL_BYTES if plafond is None else plafond
+    return budget > 0 and html_size + text_size > budget
+
+
+def _rendre_rapport_borne(groups: dict[str, list[Article]], errors,
+                          stats=None, reminders=None, vendors=None, *,
+                          max_articles: int | None = None, silent=None,
+                          fresh=None, source_states=None, moved_states=None,
+                          plafond: int | None = None
+                          ) -> tuple[str, str, int, int, int]:
+    """Rend les deux corps du rapport en réduisant le nombre d'articles sous le plafond.
+
+    Le plafond porte sur la somme des octets UTF-8 des corps HTML et texte, avant
+    l'encodage MIME. Il s'arrête au plancher de 40 articles ; si le rapport reste plus
+    gros, l'appelant refuse l'envoi (voir `_main_sous_verrou`).
+    """
+    limite = MAX_EMAIL_ARTICLES if max_articles is None else max_articles
+    budget = MAX_EMAIL_BYTES if plafond is None else plafond
+    options = {"silent": silent, "fresh": fresh, "source_states": source_states,
+               "moved_states": moved_states}
+
+    def rendre(nombre: int) -> tuple[str, str, int, int]:
+        html_report = render_html(groups, errors, stats, reminders, vendors,
+                                  max_articles=nombre, **options)
+        text_report = render_text(groups, errors, stats, reminders, vendors,
+                                  max_articles=nombre, **options)
+        return (html_report, text_report, len(html_report.encode("utf-8")),
+                len(text_report.encode("utf-8")))
+
+    html_report, text_report, html_size, text_size = rendre(limite)
+    # Réduire par paliers de 10 % évite qu'un jour chargé fasse chuter le rapport à 40 articles.
+    while budget > 0 and html_size + text_size > budget and limite > 40:
+        limite = max(40, limite - max(1, limite // 10))
+        log.warning("Report of %d KB: reducing to %d items",
+                    (html_size + text_size) // 1000, limite)
+        html_report, text_report, html_size, text_size = rendre(limite)
+    log.info("Report size: %.1f KB HTML + %.1f KB text (%d items max)",
+             html_size / 1024, text_size / 1024, limite)
+    if budget > 0 and html_size + text_size > budget:
+        log.warning("Report of %d KB: Gmail truncation risk",
+                    (html_size + text_size) // 1000)
+    return html_report, text_report, limite, html_size, text_size
+
+
 def main() -> int:
     try:
         with verrou_etat():
@@ -6354,34 +6401,10 @@ def _main_sous_verrou() -> int:
         if mouvements:
             log.info("Flux déplacés : %s", ", ".join(
                 f"{e['nom']} → {e['candidat'] or e['erreur']}" for e in mouvements[:6]))
-        html_report = render_html(groups, errors, stats, reminders, vendors,
-                                  max_articles=email_limit, silent=silent, fresh=fresh,
-                                  source_states=en_panne, moved_states=mouvements)
-        text_report = render_text(groups, errors, stats, reminders, vendors,
-                                  max_articles=email_limit, silent=silent, fresh=fresh,
-                                  source_states=en_panne, moved_states=mouvements)
-        html_size = len(html_report.encode("utf-8"))
-        text_size = len(text_report.encode("utf-8"))
-        # Si le message reste trop lourd, réduire par petits paliers (-10 %) plutôt que de moitié :
-        # un jour chargé ne doit pas faire chuter le rapport à 60 articles.
-        while (MAX_EMAIL_BYTES > 0 and html_size + text_size > MAX_EMAIL_BYTES
-               and email_limit > 40):
-            email_limit = max(40, email_limit - max(1, email_limit // 10))
-            log.warning("Report of %d KB: reducing to %d items",
-                        (html_size + text_size) // 1000, email_limit)
-            html_report = render_html(groups, errors, stats, reminders, vendors,
-                                      max_articles=email_limit, silent=silent, fresh=fresh,
-                                  source_states=en_panne, moved_states=mouvements)
-            text_report = render_text(groups, errors, stats, reminders, vendors,
-                                      max_articles=email_limit, silent=silent, fresh=fresh,
-                                  source_states=en_panne, moved_states=mouvements)
-            html_size = len(html_report.encode("utf-8"))
-            text_size = len(text_report.encode("utf-8"))
-        log.info("Report size: %.1f KB HTML + %.1f KB text (%d items max)",
-                 html_size / 1024, text_size / 1024, email_limit)
-        if MAX_EMAIL_BYTES > 0 and html_size + text_size > MAX_EMAIL_BYTES:
-            log.warning("Report of %d KB: Gmail truncation risk",
-                        (html_size + text_size) // 1000)
+        (html_report, text_report, email_limit, html_size,
+         text_size) = _rendre_rapport_borne(
+             groups, errors, stats, reminders, vendors, max_articles=email_limit,
+             silent=silent, fresh=fresh, source_states=en_panne, moved_states=mouvements)
 
         # Un rapport dégradé n'est pas un rapport : on ne l'envoie pas, et on n'inscrit pas
         # la journée comme faite. Le créneau suivant réessaiera le même jour.
@@ -6396,6 +6419,12 @@ def _main_sous_verrou() -> int:
             log.info("Preview: %s.html and %s.txt written, nothing sent, state untouched",
                      PREVIEW_OUT, PREVIEW_OUT)
             return 0
+
+        if _rapport_email_trop_lourd(html_size, text_size):
+            log.error("Report of %d KB still above MAX_EMAIL_BYTES=%d after reducing to %d "
+                      "items — no e-mail sent, the day stays open for a later run.",
+                      (html_size + text_size) // 1000, MAX_EMAIL_BYTES, email_limit)
+            return 1
 
         incertain = False
         try:

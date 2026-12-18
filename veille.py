@@ -1703,7 +1703,10 @@ RSS_SOURCES = [
     # CERT Santé : CERT sectoriel français de la santé. Flux d'avis et non de sensibilisation —
     # chaque entrée porte un produit, un CVE et un correctif — et il comble l'angle « secteur
     # santé » noté plus bas comme absent. Titres « Produit - CVE », donc sans table de traduction.
-    {"name": "CERT Santé (FR)", "url": "https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml", "category": ALERTS, "country": "FR", "max": 10},
+    # Désactivé temporairement le 18 décembre 2026 : le portail a migré vers esante.gouv.fr
+    # et le flux RSS officiel y répond par une page anti-robot Incapsula, pas du XML.
+    # Retirer `disabled` quand l'ANS rend le flux de nouveau lisible par le moteur.
+    {"name": "CERT Santé (FR)", "url": "https://esante.gouv.fr/rss-alertes-vulnerabilites.xml", "category": ALERTS, "country": "FR", "max": 10, "disabled": True},
     # CERT-FR SCADA : avis ICS du CERT-FR. Flux distinct de /feed/ (un seul lien commun sur
     # dix en soixante jours), il apporte les éditeurs que CISA ICS ne couvre pas toujours
     # (Moxa, Belden, macmon) et suit la même formule française, donc la même table.
@@ -1976,7 +1979,8 @@ RSS_SOURCES = [
 # publient des avis techniques. Mesuré : 11,5 Mo par passage au lieu de 43,5.
 ALERT_EXTRA = ("CISA Advisories", "JPCERT/CC", "CERT/CC")
 ALERT_SOURCES = tuple(source for source in RSS_SOURCES
-                      if source.get("country") or source["name"] in ALERT_EXTRA)
+                      if not source.get("disabled")
+                      and (source.get("country") or source["name"] in ALERT_EXTRA))
 
 
 def sources_alerte() -> tuple[dict, ...]:
@@ -2000,7 +2004,7 @@ def sources_alerte() -> tuple[dict, ...]:
     for source in RSS_SOURCES:
         # Seuls les avis comptent : un blog Cisco Talos ou Microsoft Security parle de la
         # stack sans publier de correctif, et n'a rien à faire dans une alerte.
-        if source["name"] in vus or source.get("category") != ALERTS:
+        if source.get("disabled") or source["name"] in vus or source.get("category") != ALERTS:
             continue
         nom = source["name"].lower()
         if any(mot in nom for mot in mots if len(mot) > 2):
@@ -3372,7 +3376,8 @@ def check_feeds(session: requests.Session | None = None) -> int:
     session = session or create_session()
     ok = 0
     problems: list[str] = []
-    for source in RSS_SOURCES:
+    sources_actives = [s for s in RSS_SOURCES if not s.get("disabled")]
+    for source in sources_actives:
         try:
             # Le plafond de la source, sinon « Tester les sources » declare Elastic morte
             # alors que le run quotidien la lit (son flux pese 8,9 Mo).
@@ -3396,7 +3401,7 @@ def check_feeds(session: requests.Session | None = None) -> int:
         except (requests.RequestException, ValueError, OSError) as exc:
             problems.append(source["name"])
             print(f"KO   {source['name']:<32} {exc}")
-    print(f"\n{ok}/{len(RSS_SOURCES)} feeds OK; problems: {', '.join(problems) or 'none'}")
+    print(f"\n{ok}/{len(sources_actives)} feeds OK; problems: {', '.join(problems) or 'none'}")
     # L'état enregistré par les runs précédents : un test isolé ne dit rien de la durée d'une panne.
     conn = open_db()
     etats = source_statuses(conn, datetime.now(timezone.utc))
@@ -5192,10 +5197,11 @@ def silent_sources(conn: sqlite3.Connection | None, today: datetime,
             return []
     # Une source retirée du code garde ses articles en base : sans ce filtre, elle resterait
     # signalée « muette » des mois après sa suppression.
-    connues = {s["name"] for s in RSS_SOURCES}
+    sources_actives = [s for s in RSS_SOURCES if not s.get("disabled")]
+    connues = {s["name"] for s in sources_actives}
     # La cadence vient de la categorie ; `days` la force pour toutes (mesure, tests).
     seuils = {s["name"]: (days if days is not None else cadence_source(s))
-              for s in RSS_SOURCES}
+              for s in sources_actives}
     exclues = exclure or set()
     muettes = []
     for source, dernier in rows:
@@ -6495,7 +6501,8 @@ def _main_sous_verrou() -> int:
         results = collecter_apis(session, since, seen)
         with ThreadPoolExecutor(max_workers=8) as pool:
             results += list(pool.map(
-                lambda s: collect_source(s, since, seen), RSS_SOURCES))
+                lambda s: collect_source(s, since, seen),
+                [s for s in RSS_SOURCES if not s.get("disabled")]))
         orca_articles, orca_etat, orca_erreur = collecter_orca(session)
         if orca_erreur:
             errors_orca = [orca_erreur]

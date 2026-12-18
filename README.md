@@ -1,6 +1,6 @@
 # Cyber security & OSINT watch
 
-A self-hosted daily intelligence brief **built for a European footprint**. It reads 199 public sources — 188 RSS feeds and 11 API collectors — removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
+A self-hosted daily intelligence brief **built for a European footprint**. It reads 198 active public sources — 187 RSS feeds and 11 API collectors — among its 199 catalogued sources (CERT Santé is temporarily disabled since 18 December 2026), removes the noise, scores what matters for a given organisation, and sends one e-mail: every morning at 06:00.
 
 No dashboard, no account, no SaaS. A Python script, three GitHub Actions workflows, and your inbox.
 

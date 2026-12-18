@@ -776,8 +776,9 @@ with tempfile.TemporaryDirectory() as _dossier:
     _conn = v.open_db()
     # Deux vraies sources : le calcul ignore desormais les noms absents du code, pour ne pas
     # signaler indefiniment une source retiree.
-    _nom_recent = v.RSS_SOURCES[0]["name"]
-    _nom_muet = v.RSS_SOURCES[1]["name"]
+    _rss_actives = [s for s in v.RSS_SOURCES if not s.get("disabled")]
+    _nom_recent = _rss_actives[0]["name"]
+    _nom_muet = _rss_actives[1]["name"]
     try:
         _auj = datetime.now(timezone.utc)
         for lien, jour, source in (
@@ -1112,7 +1113,7 @@ with tempfile.TemporaryDirectory() as _d_sil:
     _conn_sil = v.open_db()
     try:
         _auj_sil = datetime.now(timezone.utc)
-        _nom_sil = v.RSS_SOURCES[0]["name"]
+        _nom_sil = next(s["name"] for s in v.RSS_SOURCES if not s.get("disabled"))
         _conn_sil.execute(
             "INSERT INTO articles (lien, vu_le, source, categorie, titre) VALUES (?,?,?,?,?)",
             ("https://s/9", (_auj_sil - timedelta(days=30)).date().isoformat(),

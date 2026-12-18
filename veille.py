@@ -5927,8 +5927,13 @@ def group_articles(results) -> tuple[dict[str, list[Article]], list[str]]:
 
 
 def _orca_texte(valeur, limite: int = 1500) -> str:
-    """Texte d'une fiche Orca, ramene sur une ligne et borne."""
-    return re.sub(r"\s+", " ", str(valeur or "")).strip()[:limite]
+    """Texte d'une fiche Orca, ramene sur une ligne, sans balises Markdown, et borne."""
+    texte = re.sub(r"\*\*(.+?)\*\*", r"\1", str(valeur or ""))
+    texte = re.sub(r"`([^`]+)`", r"\1", texte)
+    texte = re.sub(r"\s+", " ", texte).strip()
+    if len(texte) <= limite:
+        return texte
+    return texte[:limite - 1].rstrip() + "…"
 
 
 def _orca_article(record, commit: str, version: str):

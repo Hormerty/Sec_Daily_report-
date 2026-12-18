@@ -55,6 +55,16 @@ def test_une_fiche_au_schema_abime_ne_fait_pas_tomber_le_run():
     assert veille._orca_article(record(sources=[{"url": 42}]), COMMIT, "1") is None
 
 
+def test_le_markdown_de_la_fiche_est_nettoye_et_les_libelles_sont_coupes_au_mot():
+    article = veille._orca_article(
+        record(summary="**Fait confirme.** Le reste est du `texte` brut.",
+               sources=[{"label": "Un libelle tres long " * 10, "url": "https://example.org/x"}]),
+        COMMIT, "1")
+    assert article.detail == "Fait confirme. Le reste est du texte brut."
+    assert "**" not in article.orca["sources"][0]["label"]
+    assert article.orca["sources"][0]["label"].endswith("…")
+
+
 class _Reponse:
     status_code = 200
 

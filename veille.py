@@ -2441,8 +2441,14 @@ def source_statuses(conn: sqlite3.Connection | None, today: datetime) -> list[di
         return []
 
     etats = []
+    desactivees = {s["name"] for s in RSS_SOURCES if s.get("disabled")}
     for (nom, url, _dernier_ok, dernier_article, echecs, type_erreur, erreur,
          total, candidat) in lignes:
+        # Une source volontairement suspendue n'est ni en panne ni a relancer : son ancienne
+        # ligne de sante reste en base pour un reactivation future, mais ne doit plus etre
+        # comptee, ni affichee dans le bandeau, ni envoyer le moteur chercher une autre URL.
+        if nom in desactivees:
+            continue
         cadence = cadences.get(nom, 1)
         seuil = max(7, cadence * 3)
         age_article = None
@@ -5883,7 +5889,17 @@ def _write_text_atomic(chemin: Path, contenu: str) -> None:
             flux.write(contenu)
             flux.flush()
             os.fsync(flux.fileno())
-        os.replace(provisoire, chemin)
+        # Sous Windows, un lecteur qui tient encore la destination (Bloc-notes, indexeur,
+        # antivirus) fait echouer os.replace avec PermissionError. Quelques reprises breves
+        # suffisent quand le verrou est passager ; l'ancien fichier reste intact sinon.
+        for tentative in range(5):
+            try:
+                os.replace(provisoire, chemin)
+                break
+            except PermissionError:
+                if tentative == 4:
+                    raise
+                time.sleep(0.05)
     except BaseException:
         if provisoire:
             with contextlib.suppress(OSError):

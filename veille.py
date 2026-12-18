@@ -5676,7 +5676,10 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
                     f"confidence {infos['confidence']} · version {infos['version']} · "
                     f"commit {infos['commit'][:12]}")
                 for src in infos.get("sources", []):
-                    lines.append(f"  - {src['label'] or 'Source'}: {src['url']}")
+                    # Le libelle peut deja finir par une ellipse : pas de deux-points orphelin.
+                    # L'URL passe sur sa propre ligne, ce qui reste lisible dans le PDF.
+                    lines.append(f"  - {src['label'] or 'Source'}")
+                    lines.append(f"    {src['url']}")
 
     stack_blocks = stack_sections(displayed)
     lines.append("\n##### YOUR STACK (" + " · ".join(STACK_PRODUCTS).upper() + ") #####")
@@ -5939,7 +5942,10 @@ def _orca_texte(valeur, limite: int = 1500) -> str:
     texte = re.sub(r"\s+", " ", texte).strip()
     if len(texte) <= limite:
         return texte
-    return texte[:limite - 1].rstrip() + "…"
+    coupe = texte[:limite - 1].rstrip()
+    if " " in coupe:
+        coupe = coupe.rsplit(" ", 1)[0].rstrip()
+    return coupe + "…"
 
 
 def _orca_article(record, commit: str, version: str):

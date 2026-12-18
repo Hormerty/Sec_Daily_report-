@@ -63,6 +63,7 @@ def test_le_markdown_de_la_fiche_est_nettoye_et_les_libelles_sont_coupes_au_mot(
     assert article.detail == "Fait confirme. Le reste est du texte brut."
     assert "**" not in article.orca["sources"][0]["label"]
     assert article.orca["sources"][0]["label"].endswith("…")
+    assert article.orca["sources"][0]["label"][:-1].split()[-1] == "libelle"
 
 
 class _Reponse:
@@ -106,7 +107,7 @@ def test_le_rapport_montre_la_synthese_et_la_provenance_echappees():
     html = veille.render_html(groupe, [], stats=None, reminders=None, vendors=None)
     assert "confiance" not in texte and "confidence A" in texte
     assert "Orca AI Incident Archive (CC BY 4.0)" in texte
-    assert "Source primaire: https://example.org/preuve" in texte
+    assert "- Source primaire\n    https://example.org/preuve" in texte
     assert "Orca AI Incident Archive (CC BY 4.0)" in html
     assert "&lt;script&gt;demo&lt;/script&gt;" in html
     assert "<script>demo</script>" not in html

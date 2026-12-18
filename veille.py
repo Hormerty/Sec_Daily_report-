@@ -1553,7 +1553,8 @@ DARKWEB = "Dark web & Ransomware"
 NEWS = "News & Media"
 INTEL = "Threat Intelligence"
 BLOGS = "Blogs & OSINT"
-CATEGORY_ORDER = [ALERTS, DARKWEB, NEWS, INTEL, BLOGS]
+AI_AGENTS = "AI Incidents & Agents"
+CATEGORY_ORDER = [ALERTS, AI_AGENTS, DARKWEB, NEWS, INTEL, BLOGS]
 #: Cadence attendue par categorie, en jours : au-dela, une source est en retard, pas seulement
 #: lente. Un CERT publie quand il a un avis, une source d'intelligence environ une fois par
 #: mois ; un seuil unique a quinze jours criait « muette » sur les seconds (VirusTotal, 20 jours).
@@ -1638,6 +1639,16 @@ SOURCE_METASPLOIT = "Metasploit (CVE armées)"
 SOURCE_SIEMENS = "Siemens ProductCERT"
 SIEMENS_CSAF = "https://cert-portal.siemens.com/productcert/csaf/ssa-feed-tlp-white.json"
 SOURCE_GCP = "GCP (bulletins)"
+SOURCE_ORCA = "Orca AI Incident Archive"
+ORCA_REPOSITORY = "https://github.com/Continuum-AI-Corp/Orca-AI-Incident-Archive"
+ORCA_API = "https://api.github.com/repos/Continuum-AI-Corp/Orca-AI-Incident-Archive/commits/main"
+ORCA_RAW = ("https://raw.githubusercontent.com/Continuum-AI-Corp/"
+            "Orca-AI-Incident-Archive/{commit}/dist/incidents.json")
+ORCA_LICENSE = "CC BY 4.0"
+ORCA_STATE_FILE = "orca_state.json"
+ORCA_MAX_RECORDS = 2000
+ORCA_MAX_ARTICLES = 8
+ORCA_INITIAL_DAYS = 7
 # VulnCheck KEV (community, gratuit) : catalogue plus large que CISA, et publie plus tot.
 # Le jeton se prend sur console.vulncheck.com ; sans lui le collecteur ne fait rien.
 SOURCE_VULNCHECK = "VulnCheck KEV"
@@ -2144,6 +2155,7 @@ class Article:
     corroborated: int = 0                              # sources distinctes ayant couvert la CVE
     corroborated_forts: int = 0                        # dont sources de poids >= 3
     also_covered: list[tuple[str, str]] = field(default_factory=list)  # (source, lien) de la même CVE
+    orca: dict = field(default_factory=dict)          # preuve et classement d'une fiche Orca
 
     def __post_init__(self) -> None:
         # Point unique : tous les collecteurs RSS et API passent par ce constructeur.
@@ -4950,7 +4962,8 @@ def compute_totals(groups: dict[str, list[Article]]) -> dict:
         "cves_ransomware": len({c for a in articles if "🔥" in a.tags for c in a.cves}),
         "attacks": sum(1 for a in articles if a.source == SOURCE_RANSOMWARE_LIVE),
         "campaigns": sum(1 for a in articles if "⚡" in a.tags),
-        "active_sources": len(groups),
+        # Orca est un jeu de donnees externe, pas un des 199 flux/API du bandeau.
+        "active_sources": len([s for s in groups if s != SOURCE_ORCA]),
         "total_sources": len(RSS_SOURCES) + EXTRA_SOURCES,
         "by_country": by_country,
         "countries": len(by_country),
@@ -5427,7 +5440,7 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
         total_source = len(groups[source])
         label = (f"{source} ({len(articles)}/{total_source})"
                  if len(articles) < total_source else f"{source} ({len(articles)})")
-        href = SOURCE_LINKS.get(source)
+        href = ORCA_REPOSITORY if source == SOURCE_ORCA else SOURCE_LINKS.get(source)
         if href:
             parts.append(
                 '<h3 style="color:#0275d8;margin-bottom:4px">'
@@ -5451,12 +5464,20 @@ def render_html(groups: dict[str, list[Article]], errors: list[str],
             # seul, sinon dix paragraphes noient les cinq qui comptent.
             resume = a.detail if a.detail and a.detail.strip() != a.title.strip() else ""
             detail = (f"<br><small>{e(resume)}</small>"
-                      if resume and a.score >= CRITICAL_THRESHOLD else "")
+                      if resume and (a.orca or a.score >= CRITICAL_THRESHOLD) else "")
             qual = _qualifiers(a)
             qual_html = f"<br><small>{e(qual)}</small>" if qual else ""
             also = ("<br><small>Also covered by: " + ", ".join(
                 f'{_lien_html(link, src)}'
                 for src, link in a.also_covered) + "</small>") if a.also_covered else ""
+            if a.orca:
+                infos = a.orca
+                preuve = (f"Orca AI Incident Archive ({ORCA_LICENSE}) · {infos['kind']} · "
+                          f"confidence {infos['confidence']} · version {infos['version']} · "
+                          f"commit {infos['commit'][:12]}")
+                sources = " · ".join(_lien_html(src["url"], src["label"] or src["url"])
+                                     for src in infos.get("sources", []))
+                detail += f"<br><small>{e(preuve)} · Sources: {sources}</small>"
             parts.append(
                 f'<li style="margin-bottom:10px">{tag}'
                 f'{"🆕 " if a.link in (fresh or ()) else ""}'
@@ -5641,6 +5662,15 @@ def render_text(groups: dict[str, list[Article]], errors: list[str],
                 + (f"\n  Also covered by: {', '.join(f'{src} ({link})' for src, link in a.also_covered)}"
                    if a.also_covered else "")
             )
+            if a.orca:
+                infos = a.orca
+                lines.append(f"  {a.detail}")
+                lines.append(
+                    f"  Source: Orca AI Incident Archive ({ORCA_LICENSE}) · {infos['kind']} · "
+                    f"confidence {infos['confidence']} · version {infos['version']} · "
+                    f"commit {infos['commit'][:12]}")
+                for src in infos.get("sources", []):
+                    lines.append(f"  - {src['label'] or 'Source'}: {src['url']}")
 
     stack_blocks = stack_sections(displayed)
     lines.append("\n##### YOUR STACK (" + " · ".join(STACK_PRODUCTS).upper() + ") #####")
@@ -5894,6 +5924,143 @@ def group_articles(results) -> tuple[dict[str, list[Article]], list[str]]:
         if unique:
             groups[unique[0].source] = unique
     return groups, new_links
+
+
+def _orca_texte(valeur, limite: int = 1500) -> str:
+    """Texte d'une fiche Orca, ramene sur une ligne et borne."""
+    return re.sub(r"\s+", " ", str(valeur or "")).strip()[:limite]
+
+
+def _orca_article(record, commit: str, version: str):
+    """Convertit une fiche publique Orca en Article, ou None si elle n'est pas retenue.
+
+    On ne reprend ni son score editorial ni ses liens comme liens d'article : la fiche
+    renvoie vers sa page au commit gele, et ses sources restent dans `a.orca`.
+    """
+    if not isinstance(record, dict):
+        return None
+    if (record.get("kind") not in ("incident", "vulnerability")
+            or record.get("confidence") not in ("A", "B")
+            or record.get("disputed") is not False
+            or record.get("ai_involvement") != "confirmed"):
+        return None
+    identifiant = record.get("id")
+    chemin = record.get("path")
+    if not isinstance(identifiant, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*", identifiant):
+        return None
+    if not isinstance(chemin, str) or not re.fullmatch(
+            r"incidents/[0-9]{4}-[0-9]{2}/[a-z0-9][a-z0-9-]*\.md", chemin):
+        return None
+    try:
+        date = datetime.strptime(str(record.get("date", "")), "%Y-%m-%d").replace(
+            tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    titre = _orca_texte(record.get("title"), 300)
+    resume = _orca_texte(record.get("summary"), 1500)
+    if not titre or not resume:
+        return None
+    sources = []
+    for source in record.get("sources") or []:
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url")
+        if isinstance(url, str) and url.startswith(("https://", "http://")):
+            sources.append({"label": _orca_texte(source.get("label"), 80),
+                            "url": url[:1000]})
+    if not sources:
+        return None
+    gravite = record.get("severity")
+    gravite = gravite if gravite in ("critical", "high", "medium", "low", "info") else "info"
+    real_harm = record.get("real_harm")
+    real_harm = real_harm if isinstance(real_harm, bool) else None
+    types = tuple(str(t)[:30] for t in (record.get("type") or [])[:8]
+                  if isinstance(t, str))
+    ancre = quote(chemin, safe="/.-_")
+    url_fiche = f"{ORCA_REPOSITORY}/blob/{commit}/{ancre}"
+    article = Article(
+        source=SOURCE_ORCA, title=titre, link=url_fiche, date=date,
+        category=AI_AGENTS, detail=resume, cves=tuple(sorted(extract_cves(
+            f"{titre} {resume}"))), orca={
+                "id": identifiant, "kind": record["kind"], "severity": gravite,
+                "confidence": record["confidence"], "real_harm": real_harm,
+                "types": types, "sources": sources, "version": version,
+                "commit": commit, "license": ORCA_LICENSE,
+            })
+    article.orca["hash"] = _orca_hash(record)
+    return article
+
+
+def _orca_hash(record) -> str:
+    """Empreinte stable d'une fiche : une correction change l'empreinte sans changer l'id."""
+    canonique = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonique.encode("utf-8")).hexdigest()
+
+
+def load_orca_state() -> dict:
+    """Etat durable Orca ; un fichier absent ou abime est simplement un premier passage."""
+    try:
+        data = json.loads(Path(ORCA_STATE_FILE).read_text(encoding="utf-8"))
+        vus = data.get("vus") if isinstance(data, dict) else None
+        return dict(vus) if isinstance(vus, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_orca_state(vus: dict) -> None:
+    """Ecrit apres livraison seulement : un echec d'envoi ne doit pas perdre les fiches."""
+    _write_json_atomic(ORCA_STATE_FILE, {"schema": 1, "vus": dict(vus)})
+
+
+def collecter_orca(session) -> tuple[list, dict | None, str | None]:
+    """Lit l'instantané Orca au SHA courant et rend les fiches nouvelles a montrer.
+
+    Le SHA est resolu puis l'URL brute est demandee a ce SHA precis. L'etat est
+    volontairement separé de `seen.json` : ces fiches ne vont jamais au mode alerte.
+    Le fichier d'etat n'est ecrit que par l'appelant, apres livraison reussie.
+    """
+    anciens = load_orca_state()
+    entetes = {"Accept": "application/vnd.github+json"}
+    if GITHUB_TOKEN:
+        entetes["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    try:
+        reponse = session.get(ORCA_API, headers=entetes, timeout=TIMEOUT, stream=True)
+        _verifier(reponse)
+        commit = str(_json_borne(reponse).get("sha") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            return [], None, "Orca: commit main illisible"
+        reponse = session.get(ORCA_RAW.format(commit=commit), headers=entetes,
+                              timeout=TIMEOUT, stream=True)
+        _verifier(reponse)
+        donnees = _json_borne(reponse)
+    except (requests.RequestException, ValueError, AttributeError) as exc:
+        return [], None, f"Orca: {type(exc).__name__}: {exc}"[:200]
+    if not isinstance(donnees, dict) or not isinstance(donnees.get("incidents"), list):
+        return [], None, "Orca: format inattendu"
+    if len(donnees["incidents"]) > ORCA_MAX_RECORDS:
+        return [], None, "Orca: nombre de fiches au-dela du plafond"
+    version = _orca_texte(donnees.get("version"), 40)
+    if not version:
+        return [], None, "Orca: version absente"
+    fiches = []
+    vus = {}
+    for record in donnees["incidents"]:
+        article = _orca_article(record, commit, version)
+        if article is not None:
+            fiches.append(article)
+            vus[article.orca["id"]] = article.orca["hash"]
+    initial = not anciens
+    if initial:
+        limite = datetime.now(timezone.utc).date() - timedelta(days=ORCA_INITIAL_DAYS)
+        selection = [a for a in fiches if a.date.date() >= limite]
+    else:
+        selection = [a for a in fiches
+                     if anciens.get(a.orca["id"]) != a.orca["hash"]]
+    selection.sort(key=lambda a: a.date, reverse=True)
+    selection = selection[:ORCA_MAX_ARTICLES]
+    return selection, {"vus": vus, "anciens": anciens, "initial": initial,
+                       "version": version, "commit": commit}, None
 
 
 def apply_corroboration(groups: dict[str, list[Article]],
@@ -6314,9 +6481,15 @@ def _main_sous_verrou() -> int:
         with ThreadPoolExecutor(max_workers=8) as pool:
             results += list(pool.map(
                 lambda s: collect_source(s, since, seen), RSS_SOURCES))
+        orca_articles, orca_etat, orca_erreur = collecter_orca(session)
+        if orca_erreur:
+            errors_orca = [orca_erreur]
+        else:
+            errors_orca = []
 
         results = dedupe_ransomware(results)
         errors = [err for _, err in results if err]
+        errors += errors_orca
         groups, new_links = group_articles(results)
         # Télémétrie des pots de miel : enrichit le détail des CVE déjà présentes, sans ligne de plus.
         enrich_with_mirage(groups, fetch_mirage_stats(session))
@@ -6344,6 +6517,9 @@ def _main_sous_verrou() -> int:
             enrichir_ssvc(session, groups)
         except Exception as exc:  # noqa: BLE001 - enrichissement : jamais bloquant
             log.warning("SSVC : enrichissement ignore (%s)", exc)
+        if orca_articles:
+            groups[SOURCE_ORCA] = orca_articles
+            new_links.extend(a.link for a in orca_articles)
         groups = dict(sorted(groups.items(), key=lambda kv: CATEGORY_ORDER.index(kv[1][0].category)))
 
         reminders: list[dict] = []
@@ -6455,6 +6631,15 @@ def _main_sous_verrou() -> int:
         hidden = all_links - shown_links  # coupés par le plafond : ils pourront revenir
         save_seen_links(previous, [link for link in new_links if link not in hidden])
         store_stats(conn, groups, infos, today)
+        if orca_etat is not None:
+            if orca_etat.get("initial"):
+                vus = orca_etat["vus"]
+            else:
+                vus = dict(orca_etat["anciens"])
+                for a in groups.get(SOURCE_ORCA, []):
+                    if a.link in shown_links:
+                        vus[a.orca["id"]] = a.orca["hash"]
+            save_orca_state(vus)
 
         # Code de sortie non nul si la veille est trop dégradée : le run apparaît en rouge.
         reason = degradation_reason(errors)

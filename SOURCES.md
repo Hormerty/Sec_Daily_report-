@@ -2,6 +2,18 @@
 
 Which national CERT each country is covered by, and why some are missing.
 
+## Orca AI Incident Archive (report only, not one of the 199 sources)
+
+Since 18 December 2026 the daily report also reads the public
+`Continuum-AI-Corp/Orca-AI-Incident-Archive` dataset (CC BY 4.0). The GitHub `main` SHA is
+resolved first and `dist/incidents.json` is then fetched at that exact SHA. The source is not
+in the 199-source count and never enters alert mode. Only `incident`/`vulnerability` records
+with confidence A/B, not disputed and `ai_involvement: confirmed` are eligible; Orca's
+editorial severity is shown as provenance, never converted to our score. State is kept by
+record id and content hash in `orca_state.json`; a first run bootstraps without flooding, and
+only newly shown records advance the state after a successful delivery. Each rendered item
+links back to its Orca page at the pinned SHA and reproduces its original sources.
+
 The rule is simple: a source is collected only if it publishes **advisory-grade content** as
 a feed: products, CVE identifiers, fixes. Press releases, event announcements and awareness
 campaigns are not collected, however official they are: in a daily brief they read as noise

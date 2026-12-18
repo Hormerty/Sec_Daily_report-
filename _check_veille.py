@@ -391,6 +391,7 @@ with mock.patch.multiple(
     collect_metasploit_cves=lambda *a, **k: ([], None),
     fetch_mirage_stats=lambda *a, **k: {},
     collect_source=lambda source, since, seen: ([], None),
+    collecter_orca=lambda session: ([], None, None),
     enrich=lambda session, groups, cache, *a, **k: {},
     sync_kev=lambda conn, vulns: None,
     kev_reminders=lambda *a, **k: [],
@@ -431,6 +432,7 @@ with mock.patch.multiple(
     collect_metasploit_cves=lambda *a, **k: ([], None),
     fetch_mirage_stats=lambda *a, **k: {},
     collect_source=lambda source, since, seen: ([], None),
+    collecter_orca=lambda session: ([], None, None),
     enrich=lambda session, groups, cache, *a, **k: {},
     sync_kev=lambda conn, vulns: None,
     kev_reminders=lambda *a, **k: [],
@@ -464,6 +466,7 @@ with mock.patch.multiple(
     collect_metasploit_cves=lambda *a, **k: ([], "Metasploit (CVE armées) : boom"),
     fetch_mirage_stats=lambda *a, **k: {},
     collect_source=lambda source, since, seen: ([], f"{source['name']} : boom"),
+    collecter_orca=lambda session: ([], None, None),
     enrich=lambda session, groups, cache, *a, **k: {},
     sync_kev=lambda conn, vulns: None,
     kev_reminders=lambda *a, **k: [],
@@ -652,6 +655,7 @@ with tempfile.TemporaryDirectory() as dossier:
             collect_metasploit_cves=lambda *a, **k: ([], None),
             fetch_mirage_stats=lambda *a, **k: {},
             collect_source=lambda *a, **k: ([], None),
+    collecter_orca=lambda session: ([], None, None),
         ):
             code = v.main()
         assert code == 0, code
@@ -1403,6 +1407,7 @@ with tempfile.TemporaryDirectory() as dossier:
             collect_metasploit_cves=lambda *a, **k: ([], None),
             fetch_mirage_stats=lambda *a, **k: {},
             collect_source=lambda source, since, seen: ([], None),
+    collecter_orca=lambda session: ([], None, None),
             enrich=lambda session, groups, cache, *a, **k: {},
             open_db=lambda: None,
             marqueur_lu=lambda: None,

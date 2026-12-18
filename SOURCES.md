@@ -368,7 +368,7 @@ when no RSS icon is displayed.
 ## The eight feed lists examined on 11 December 2026
 
 Two thousand eight hundred and seventy-one feeds were probed across eight curated lists; **67 were
-kept** (they make the step from 131 to 198 sources). A list is a starting point, not a source:
+kept** (they took the count from 131 to 198 at the time; it is now 199). A list is a starting point, not a source:
 each candidate was checked for life, language, publisher and duplication before anything entered
 the code.
 

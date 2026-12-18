@@ -2113,6 +2113,15 @@ SOURCE_WEIGHTS[SOURCE_SIEMENS] = 3
 SOURCE_WEIGHTS[SOURCE_VULNCHECK] = 3
 
 
+def _normaliser_titre(titre: str) -> str:
+    """Un titre tient sur une ligne : retours et indentation d'un flux ne sont pas du sens.
+
+    Le rendu texte, la synthese de l'application et le PDF relisent le rapport ligne par
+    ligne. Un <title> replie pouvait ainsi ressembler a une priorite, une URL ou une section.
+    """
+    return re.sub(r"\s+", " ", str(titre or "")).strip()
+
+
 @dataclass
 class Article:
     source: str
@@ -2135,6 +2144,10 @@ class Article:
     corroborated: int = 0                              # sources distinctes ayant couvert la CVE
     corroborated_forts: int = 0                        # dont sources de poids >= 3
     also_covered: list[tuple[str, str]] = field(default_factory=list)  # (source, lien) de la même CVE
+
+    def __post_init__(self) -> None:
+        # Point unique : tous les collecteurs RSS et API passent par ce constructeur.
+        self.title = _normaliser_titre(self.title)
 
 
 # --- Mémoire des articles déjà envoyés --------------------------------------

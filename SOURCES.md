@@ -2,6 +2,14 @@
 
 Which national CERT each country is covered by, and why some are missing.
 
+**CERT Santé (FR) is temporarily disabled since 18 December 2026.** Its portal moved from
+`cyberveille.esante.gouv.fr` to `esante.gouv.fr` on 17 December. The dedicated official RSS
+at `https://esante.gouv.fr/rss-alertes-vulnerabilites.xml` currently returns HTTP 200 with an
+Incapsula anti-bot HTML page for non-browser clients, not XML. The source stays catalogued
+with `"disabled": true` and is skipped by the report, alert mode, feed checker and silence
+detection; remove that flag when the ANS feed is readable again. Active sources are therefore
+**198 of the 199 catalogued** (187 RSS + 11 API collectors); historical rows and weights are kept.
+
 ## Orca AI Incident Archive (report only, not one of the 199 sources)
 
 Since 18 December 2026 the daily report also reads the public
@@ -78,7 +86,7 @@ next person does not have to rediscover that a lookup table is not a feed.
 | FI | NCSC-FI | `https://www.kyberturvallisuuskeskus.fi/feed/rss/en` | English |
 | FR | CERT-FR | `https://cert.cyber.gouv.fr/feed/` | French |
 | FR | CERT-FR SCADA (ICS) | `https://cert.cyber.gouv.fr/feed/scada/` | French, translated |
-| FR | CERT Santé (health sector) | `https://cyberveille.esante.gouv.fr/alertes-et-vulnerabilites/rss.xml` | Product and CVE, language-neutral |
+| FR | CERT Santé (health sector) — **temporarily disabled 18 Dec 2026** | `https://esante.gouv.fr/rss-alertes-vulnerabilites.xml` | Product and CVE, language-neutral |
 | GB | NCSC UK | `https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml` | English |
 | HR | CERT.hr | `https://www.cert.hr/feed/` | Croatian |
 | HU | NKI | `https://nki.gov.hu/feed/riasztasok/` | Hungarian |
@@ -310,7 +318,7 @@ not a source for a daily brief, and it would mean sending the user's dependency 
 third party. Left out, but worth remembering if the stack ever accepts a lockfile.
 
 What both do well is deduplicate per vulnerability and merge severity data. That is precisely
-what the engine already does across its 199 sources (188 RSS feeds and 11 API collectors), with
+what the engine already does across its 198 active sources (187 RSS feeds and 11 API collectors), with
 the country provenance kept.
 
 **[CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5) <!-- statut: accepte -->: the official CVE List.**

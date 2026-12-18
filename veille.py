@@ -5957,12 +5957,17 @@ def _orca_article(record, commit: str, version: str):
             tzinfo=timezone.utc)
     except ValueError:
         return None
+    if not isinstance(record.get("title"), str) or not isinstance(record.get("summary"), str):
+        return None
     titre = _orca_texte(record.get("title"), 300)
     resume = _orca_texte(record.get("summary"), 1500)
     if not titre or not resume:
         return None
     sources = []
-    for source in record.get("sources") or []:
+    brutes_sources = record.get("sources")
+    if not isinstance(brutes_sources, list):
+        return None
+    for source in brutes_sources:
         if not isinstance(source, dict):
             continue
         url = source.get("url")
@@ -5975,8 +5980,9 @@ def _orca_article(record, commit: str, version: str):
     gravite = gravite if gravite in ("critical", "high", "medium", "low", "info") else "info"
     real_harm = record.get("real_harm")
     real_harm = real_harm if isinstance(real_harm, bool) else None
-    types = tuple(str(t)[:30] for t in (record.get("type") or [])[:8]
-                  if isinstance(t, str))
+    bruts_types = record.get("type")
+    types = (tuple(str(t)[:30] for t in bruts_types[:8] if isinstance(t, str))
+             if isinstance(bruts_types, list) else ())
     ancre = quote(chemin, safe="/.-_")
     url_fiche = f"{ORCA_REPOSITORY}/blob/{commit}/{ancre}"
     article = Article(
@@ -6034,7 +6040,7 @@ def collecter_orca(session) -> tuple[list, dict | None, str | None]:
                               timeout=TIMEOUT, stream=True)
         _verifier(reponse)
         donnees = _json_borne(reponse)
-    except (requests.RequestException, ValueError, AttributeError) as exc:
+    except Exception as exc:  # noqa: BLE001 - frontiere : une source externe ne tue pas le run
         return [], None, f"Orca: {type(exc).__name__}: {exc}"[:200]
     if not isinstance(donnees, dict) or not isinstance(donnees.get("incidents"), list):
         return [], None, "Orca: format inattendu"
@@ -6046,7 +6052,11 @@ def collecter_orca(session) -> tuple[list, dict | None, str | None]:
     fiches = []
     vus = {}
     for record in donnees["incidents"]:
-        article = _orca_article(record, commit, version)
+        try:
+            article = _orca_article(record, commit, version)
+        except (TypeError, ValueError, KeyError, OverflowError) as exc:
+            log.warning("Orca: fiche ignoree (%s)", type(exc).__name__)
+            continue
         if article is not None:
             fiches.append(article)
             vus[article.orca["id"]] = article.orca["hash"]

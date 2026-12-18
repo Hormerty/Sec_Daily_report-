@@ -47,6 +47,14 @@ def test_fiche_ecartee_si_doutee_ou_hors_filtre():
     assert veille._orca_article(record(real_harm=None), COMMIT, "1").orca["real_harm"] is None
 
 
+def test_une_fiche_au_schema_abime_ne_fait_pas_tomber_le_run():
+    assert veille._orca_article(record(title=["pas", "du", "texte"]), COMMIT, "1") is None
+    assert veille._orca_article(record(summary={"x": 1}), COMMIT, "1") is None
+    assert veille._orca_article(record(type=42), COMMIT, "1") is not None
+    assert veille._orca_article(record(sources=42), COMMIT, "1") is None
+    assert veille._orca_article(record(sources=[{"url": 42}]), COMMIT, "1") is None
+
+
 class _Reponse:
     status_code = 200
 

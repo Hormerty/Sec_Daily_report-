@@ -63,7 +63,7 @@ Someone who reports a flaw privately, avoids accessing data that is not theirs, 
 
 ---
 
-*This project is licensed under the MIT licence; it comes with no warranty, including fitness for any particular purpose.*
+*This project is licensed under the Apache License 2.0; it comes with no warranty, including fitness for any particular purpose.*
 
 ## How an outside report is handled
 

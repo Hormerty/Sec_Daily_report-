@@ -270,4 +270,5 @@ It funds the sources that cost money to query, and the occasional evening spent 
 
 ## License
 
-MIT: see [LICENSE](LICENSE). Use it, fork it, adapt it to your own organisation.
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Use it, fork it, adapt it
+to your own organisation; keep the licence and attribution notices.
